@@ -104,6 +104,7 @@ export interface SystemSettings {
   googleRefreshToken?: string;
   googleClientId?: string;
   googleClientSecret?: string;
+  googleTokenRefreshedAt?: number;
   telegramBotToken?: string;
   telegramChatId?: string;
   bannerStyle?: 'cover' | 'contain' | 'auto' | 'fill';

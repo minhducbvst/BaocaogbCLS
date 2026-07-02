@@ -17,6 +17,7 @@ interface ClinicalReportTableProps {
   procedures: Omit<ReportItem, 'bh' | 'nd'>[];
   onRefreshData?: () => Promise<void>;
   onDeleteReport?: (date: string) => Promise<void>;
+  systemSettings?: any;
 }
 
 export default function ClinicalReportTable({
@@ -29,7 +30,8 @@ export default function ClinicalReportTable({
   onBulkSaveReports,
   procedures,
   onRefreshData,
-  onDeleteReport
+  onDeleteReport,
+  systemSettings
 }: ClinicalReportTableProps) {
   // Find or initialize report for the active date
   const [currentReport, setCurrentReport] = useState<DailyReport | null>(null);
@@ -79,6 +81,9 @@ export default function ClinicalReportTable({
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [isDeletingReport, setIsDeletingReport] = useState(false);
 
+  const hasAutoRefresh = !!(systemSettings?.googleRefreshToken && systemSettings?.googleClientId && systemSettings?.googleClientSecret);
+  const isGoogleConnected = !!googleAccessToken || hasAutoRefresh;
+
   useEffect(() => {
     setSyncSelectedDate(activeDate);
   }, [activeDate]);
@@ -108,6 +113,20 @@ export default function ClinicalReportTable({
     }
   }, []);
 
+  useEffect(() => {
+    if (systemSettings) {
+      if (systemSettings.googleAccessToken !== undefined && systemSettings.googleAccessToken !== googleAccessToken) {
+        setGoogleAccessToken(systemSettings.googleAccessToken);
+      }
+      if (systemSettings.googleSpreadsheetUrl !== undefined && systemSettings.googleSpreadsheetUrl !== googleSpreadsheetUrl) {
+        setGoogleSpreadsheetUrl(systemSettings.googleSpreadsheetUrl);
+      }
+      if (systemSettings.googleClientId !== undefined && systemSettings.googleClientId !== googleClientId) {
+        setGoogleClientId(systemSettings.googleClientId);
+      }
+    }
+  }, [systemSettings]);
+
   const handleGoogleConnect = () => {
     const freshClientId = localStorage.getItem('google_client_id') || googleClientId;
     if (!freshClientId || !freshClientId.trim()) {
@@ -133,11 +152,12 @@ export default function ClinicalReportTable({
     setGoogleAccessToken(freshToken);
     setGoogleSpreadsheetUrl(freshUrl);
 
-    if (!freshUrl.trim()) {
+    if (!freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl) {
       setSheetsSyncMessage({ type: 'error', text: 'Vui lòng thiết lập đường dẫn liên kết Google Sheets trong mục Quản trị hệ thống > Đồng bộ Google Sheets.' });
       return;
     }
-    if (!freshToken.trim()) {
+    const hasAutoRefresh = !!(systemSettings?.googleRefreshToken && systemSettings?.googleClientId && systemSettings?.googleClientSecret);
+    if (!freshToken.trim() && !hasAutoRefresh && !systemSettings?.googleAccessToken) {
       setSheetsSyncMessage({ type: 'error', text: 'Vui lòng kết nối tài khoản Google hoặc nhập Access Token trong mục Quản trị hệ thống > Đồng bộ Google Sheets trước.' });
       return;
     }
@@ -216,11 +236,12 @@ export default function ClinicalReportTable({
     setGoogleAccessToken(freshToken);
     setGoogleSpreadsheetUrl(freshUrl);
 
-    if (!freshUrl.trim()) {
+    if (!freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl) {
       setSheetsSyncMessage({ type: 'error', text: 'Vui lòng thiết lập đường dẫn liên kết Google Sheets trong mục Quản trị hệ thống > Đồng bộ Google Sheets.' });
       return;
     }
-    if (!freshToken.trim()) {
+    const hasAutoRefresh = !!(systemSettings?.googleRefreshToken && systemSettings?.googleClientId && systemSettings?.googleClientSecret);
+    if (!freshToken.trim() && !hasAutoRefresh && !systemSettings?.googleAccessToken) {
       setSheetsSyncMessage({ type: 'error', text: 'Vui lòng kết nối tài khoản Google hoặc nhập Access Token trong mục Quản trị hệ thống > Đồng bộ Google Sheets trước.' });
       return;
     }
@@ -1608,7 +1629,7 @@ export default function ClinicalReportTable({
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
                 </svg>
                 Đồng bộ Google 📊
-                {googleAccessToken && (
+                {isGoogleConnected && (
                   <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-ping shrink-0" />
                 )}
               </button>
@@ -1650,9 +1671,9 @@ export default function ClinicalReportTable({
                 <div>
                   <h3 className="font-extrabold text-slate-900 dark:text-white text-sm uppercase tracking-wider flex items-center gap-2">
                     Đồng bộ Google Sheets 📊
-                    {googleAccessToken ? (
+                    {isGoogleConnected ? (
                       <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 bg-emerald-50 dark:bg-emerald-950 dark:text-emerald-400 px-2 py-0.5 rounded-full font-black font-sans">
-                        ● Đã kết nối
+                        ● Đã kết nối {(!googleAccessToken && hasAutoRefresh) && "(Tự động)"}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 text-[10px] text-amber-600 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-400 px-2 py-0.5 rounded-full font-bold">
@@ -1687,9 +1708,9 @@ export default function ClinicalReportTable({
                   <div>
                     <h3 className="font-extrabold text-slate-850 dark:text-white text-xs md:text-sm tracking-tight flex items-center gap-2">
                       Tích hợp Google Sheets nâng cao 📊
-                      {googleAccessToken ? (
+                      {isGoogleConnected ? (
                         <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 bg-emerald-50 dark:bg-emerald-950 dark:text-emerald-400 px-2 py-0.5 rounded-full font-black font-sans">
-                          ● Đã kết nối
+                          ● Đã kết nối {(!googleAccessToken && hasAutoRefresh) && "(Tự động)"}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[10px] text-amber-600 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-400 px-2 py-0.5 rounded-full font-bold">
@@ -1704,7 +1725,7 @@ export default function ClinicalReportTable({
                 </div>
               </div>
 
-              {!googleAccessToken && (
+              {!isGoogleConnected && (
                 <div className="p-3 bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 rounded-lg space-y-1.5 text-left">
                   <span className="text-[11px] font-black text-amber-800 dark:text-amber-400 block flex items-center gap-1.5 font-sans">
                     ⚠️ CHƯA KẾT NỐI TÀI KHOẢN GOOGLE:

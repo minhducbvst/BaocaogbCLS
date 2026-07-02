@@ -311,6 +311,21 @@ export default function App() {
     }
   }, []);
 
+  // Synchronize systemSettings values with localStorage so components like ClinicalReportTable can instantly access them
+  useEffect(() => {
+    if (systemSettings) {
+      if (systemSettings.googleAccessToken) {
+        localStorage.setItem('google_access_token', systemSettings.googleAccessToken);
+      }
+      if (systemSettings.googleSpreadsheetUrl) {
+        localStorage.setItem('google_spreadsheet_url', systemSettings.googleSpreadsheetUrl);
+      }
+      if (systemSettings.googleClientId) {
+        localStorage.setItem('google_client_id', systemSettings.googleClientId);
+      }
+    }
+  }, [systemSettings]);
+
   // Sync administrative authentication state with sessionStorage
   useEffect(() => {
     sessionStorage.setItem('hospital-admin-authenticated', String(isAdminAuthenticated));
@@ -1508,6 +1523,7 @@ export default function App() {
               procedures={procedures}
               onRefreshData={fetchAllData}
               onDeleteReport={handleDeleteReport}
+              systemSettings={systemSettings}
             />
           )}
 

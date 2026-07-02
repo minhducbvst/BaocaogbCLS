@@ -491,6 +491,7 @@ let systemSettings = {
   googleRefreshToken: "",
   googleClientId: "1067215171120-g7a7fge4vbe050m3oabm896v1k6g6m2f.apps.googleusercontent.com",
   googleClientSecret: "",
+  googleTokenRefreshedAt: 0,
   telegramBotToken: "",
   telegramChatId: "",
   bannerStyle: "cover",
@@ -578,7 +579,8 @@ let workReports = [
 // API Endpoints
 
 // Combined Bootstrap / All Data API to prevent multiple parallel HTTP requests causing 429 rate limit
-app.get("/api/all-data", (req, res) => {
+app.get("/api/all-data", async (req, res) => {
+  await autoRefreshGoogleTokenIfNeeded();
   res.json({
     reports: reports,
     meetings: meetings,
@@ -591,7 +593,8 @@ app.get("/api/all-data", (req, res) => {
 });
 
 // Settings API
-app.get("/api/settings", (req, res) => {
+app.get("/api/settings", async (req, res) => {
+  await autoRefreshGoogleTokenIfNeeded();
   res.json(systemSettings);
 });
 
@@ -2230,13 +2233,22 @@ function generateFallbackForecast(activeReports: any[]) {
 app.post("/api/sheets/sync", async (req, res) => {
   const { month, year, accessToken, spreadsheetUrl, syncAllMonth, date, syncType, overwrite } = req.body;
 
-  if (!accessToken) {
+  let activeToken = accessToken || systemSettings.googleAccessToken;
+  
+  if (accessToken && accessToken !== systemSettings.googleAccessToken) {
+    systemSettings.googleAccessToken = accessToken;
+    systemSettings.googleTokenRefreshedAt = Date.now();
+    saveDocument("settings", "global", systemSettings);
+    activeToken = accessToken;
+  }
+
+  if (!activeToken) {
     return res.status(400).json({ error: "Thiếu Access Token từ Google. Vui lòng kết nối tài khoản." });
   }
 
   // Clean and sanitize inputs dynamically to support copy-paste errors
-  const cleanToken = String(accessToken).trim().replace(/^Bearer\s+/i, "");
-  const cleanUrl = String(spreadsheetUrl || "").trim();
+  const cleanToken = String(activeToken).trim().replace(/^Bearer\s+/i, "");
+  const cleanUrl = String(spreadsheetUrl || systemSettings.googleSpreadsheetUrl || "").trim();
 
   // Extract Spreadsheet ID from URL
   let spreadsheetId = "";
@@ -2260,7 +2272,7 @@ app.post("/api/sheets/sync", async (req, res) => {
   let existingSheetTitles: string[] = [];
   let sheetsList: any[] = [];
   try {
-    const metaResponse = await fetch(metaUrl, {
+    const metaResponse = await googleFetch(metaUrl, {
       headers: {
         "Authorization": `Bearer ${cleanToken}`
       }
@@ -2410,7 +2422,7 @@ app.post("/api/sheets/sync", async (req, res) => {
       // Dynamically create the sheet tab name if it doesn't exist
       try {
         const createSheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
-        const createResponse = await fetch(createSheetUrl, {
+        const createResponse = await googleFetch(createSheetUrl, {
           method: "POST",
           headers: {
             "Authorization": `Bearer ${cleanToken}`,
@@ -2460,7 +2472,7 @@ app.post("/api/sheets/sync", async (req, res) => {
       try {
         console.log(`Expanding columns of Sheet API from ${targetSheetInfo.columnCount} to 70...`);
         const updateSheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
-        const updateResponse = await fetch(updateSheetUrl, {
+        const updateResponse = await googleFetch(updateSheetUrl, {
           method: "POST",
           headers: {
             "Authorization": `Bearer ${cleanToken}`,
@@ -2579,7 +2591,7 @@ app.post("/api/sheets/sync", async (req, res) => {
         const chunk = rangesToGet.slice(i, i + chunkSize);
         const queryParams = chunk.map(r => `ranges=${encodeURIComponent(r)}`).join("&");
         const batchGetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${queryParams}`;
-        const getResponse = await fetch(batchGetUrl, {
+        const getResponse = await googleFetch(batchGetUrl, {
           headers: {
             "Authorization": `Bearer ${cleanToken}`
           }
@@ -2887,7 +2899,7 @@ app.post("/api/sheets/sync", async (req, res) => {
   try {
     const googleApiUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`;
     
-    const response = await fetch(googleApiUrl, {
+    const response = await googleFetch(googleApiUrl, {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${cleanToken}`,
@@ -2966,13 +2978,22 @@ app.post("/api/sheets/sync", async (req, res) => {
 app.post("/api/sheets/pull", async (req, res) => {
   const { month, year, accessToken, spreadsheetUrl, pullAllMonth, date, activeUser, syncType, overwrite } = req.body;
 
-  if (!accessToken) {
+  let activeToken = accessToken || systemSettings.googleAccessToken;
+  
+  if (accessToken && accessToken !== systemSettings.googleAccessToken) {
+    systemSettings.googleAccessToken = accessToken;
+    systemSettings.googleTokenRefreshedAt = Date.now();
+    saveDocument("settings", "global", systemSettings);
+    activeToken = accessToken;
+  }
+
+  if (!activeToken) {
     return res.status(400).json({ error: "Thiếu Access Token từ Google. Vui lòng kết nối tài khoản." });
   }
 
   // Clean and sanitize inputs dynamically to support copy-paste errors
-  const cleanToken = String(accessToken).trim().replace(/^Bearer\s+/i, "");
-  const cleanUrl = String(spreadsheetUrl || "").trim();
+  const cleanToken = String(activeToken).trim().replace(/^Bearer\s+/i, "");
+  const cleanUrl = String(spreadsheetUrl || systemSettings.googleSpreadsheetUrl || "").trim();
 
   // Extract Spreadsheet ID from URL
   let spreadsheetId = "";
@@ -2995,7 +3016,7 @@ app.post("/api/sheets/pull", async (req, res) => {
   const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`;
   let existingSheetTitles: string[] = [];
   try {
-    const metaResponse = await fetch(metaUrl, {
+    const metaResponse = await googleFetch(metaUrl, {
       headers: {
         "Authorization": `Bearer ${cleanToken}`
       }
@@ -3136,7 +3157,7 @@ app.post("/api/sheets/pull", async (req, res) => {
   const batchGetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${rangesParams.join("&")}`;
   let valueRanges: any[] = [];
   try {
-    const valResponse = await fetch(batchGetUrl, {
+    const valResponse = await googleFetch(batchGetUrl, {
       headers: {
         "Authorization": `Bearer ${cleanToken}`
       }
@@ -3433,6 +3454,83 @@ async function getFreshAccessToken(clientId: string, clientSecret: string, refre
   return data.access_token;
 }
 
+async function googleFetch(url: string, options: RequestInit = {}): Promise<Response> {
+  let token = systemSettings.googleAccessToken || "";
+  
+  // If headers already have an Authorization, check if we need to override or use it
+  const headers = new Headers(options.headers || {});
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  
+  const currentOptions = { ...options, headers };
+  let response = await fetch(url, currentOptions);
+  
+  // Auto-refresh token if 401 Unauthorized and we have the refresh token credentials
+  if (
+    response.status === 401 &&
+    systemSettings.googleRefreshToken &&
+    systemSettings.googleClientId &&
+    systemSettings.googleClientSecret
+  ) {
+    try {
+      console.log("[googleFetch] Got 401 Unauthorized from Google API. Attempting automatic token refresh...");
+      const freshToken = await getFreshAccessToken(
+        systemSettings.googleClientId,
+        systemSettings.googleClientSecret,
+        systemSettings.googleRefreshToken
+      );
+      if (freshToken) {
+        systemSettings.googleAccessToken = freshToken;
+        systemSettings.googleTokenRefreshedAt = Date.now();
+        saveDocument("settings", "global", systemSettings);
+        console.log("[googleFetch] Token refreshed successfully. Retrying Google Sheets request...");
+        
+        // Retry the original request with the fresh token
+        const retryHeaders = new Headers(options.headers || {});
+        retryHeaders.set("Authorization", `Bearer ${freshToken}`);
+        response = await fetch(url, { ...options, headers: retryHeaders });
+      }
+    } catch (refreshErr: any) {
+      console.error("[googleFetch] Failed to auto-refresh token during retry:", refreshErr?.message || refreshErr);
+    }
+  }
+  
+  return response;
+}
+
+async function autoRefreshGoogleTokenIfNeeded(): Promise<void> {
+  if (
+    systemSettings.googleRefreshToken &&
+    systemSettings.googleClientId &&
+    systemSettings.googleClientSecret
+  ) {
+    const tokenIsFalsy = !systemSettings.googleAccessToken;
+    const refreshedAt = systemSettings.googleTokenRefreshedAt || 0;
+    const timeElapsed = Date.now() - refreshedAt;
+    const shouldRefresh = tokenIsFalsy || timeElapsed > 50 * 60 * 1000; // 50 minutes
+
+    if (shouldRefresh) {
+      try {
+        console.log("[Auto-Connect] Checking/Refreshing Google Access Token from existing settings...");
+        const freshToken = await getFreshAccessToken(
+          systemSettings.googleClientId,
+          systemSettings.googleClientSecret,
+          systemSettings.googleRefreshToken
+        );
+        if (freshToken) {
+          systemSettings.googleAccessToken = freshToken;
+          systemSettings.googleTokenRefreshedAt = Date.now();
+          saveDocument("settings", "global", systemSettings);
+          console.log("[Auto-Connect] Successfully refreshed and saved Google Access Token.");
+        }
+      } catch (err: any) {
+        console.error("[Auto-Connect] Failed to automatically refresh Google Access Token:", err?.message || err);
+      }
+    }
+  }
+}
+
 async function sendTelegramMessage(botToken: string, chatId: string, message: string) {
   const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
   const response = await fetch(url, {
@@ -3586,6 +3684,12 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
           settings.googleClientSecret,
           settings.googleRefreshToken
         );
+        if (token) {
+          systemSettings.googleAccessToken = token;
+          systemSettings.googleTokenRefreshedAt = Date.now();
+          saveDocument("settings", "global", systemSettings);
+          console.log("[Auto-Sync] Đã lưu mã kết nối Google Access Token mới vào hệ thống.");
+        }
       } catch (err: any) {
         console.error("[Auto-Sync] Lỗi làm mới token:", err?.message || err);
       }
@@ -3631,7 +3735,7 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
       headers["Origin"] = "https://baocaogbcls.onrender.com";
     }
 
-    const metaResponse = await fetch(metaUrl, { headers });
+    const metaResponse = await googleFetch(metaUrl, { headers });
     if (!metaResponse.ok) {
       throw new Error(`Google Sheets Metadata API Error (HTTP ${metaResponse.status}): ${await metaResponse.text()}`);
     }
@@ -3659,7 +3763,7 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
       batchGetUrl += `&key=${apiKey}`;
     }
 
-    const valResponse = await fetch(batchGetUrl, { headers });
+    const valResponse = await googleFetch(batchGetUrl, { headers });
     if (!valResponse.ok) {
       throw new Error(`Google Sheets Values API Error (HTTP ${valResponse.status}): ${await valResponse.text()}`);
     }
@@ -4095,6 +4199,13 @@ async function syncAllFromFirebase() {
     }
 
     console.log("Firebase data synchronization completed successfully!");
+
+    // Initial auto token refresh if settings are loaded
+    try {
+      await autoRefreshGoogleTokenIfNeeded();
+    } catch (tokenErr) {
+      console.error("Initial Google Token refresh failed on startup:", tokenErr);
+    }
   } catch (err) {
     console.error("Firebase startup synchronization failed:", err);
   }
