@@ -623,28 +623,21 @@ export default function PersonnelManager({
     }
   }, []);
 
-  const handleGoogleConnect = async () => {
+  const handleGoogleConnect = () => {
+    if (!googleClientId.trim()) {
+      setErrorText('Vui lòng cung cấp Google OAuth Client ID.');
+      setTimeout(() => setErrorText(null), 4500);
+      return;
+    }
     // Save current state to restore after redirect
     localStorage.setItem('oauth_restore_tab', 'personnel');
     localStorage.setItem('oauth_restore_subtab', 'googleSheets');
 
-    try {
-      const redirectUri = window.location.href.split('#')[0].split('?')[0]; // Current page minus hash & query
-      const res = await fetch(`/api/oauth/auth-url?redirect_uri=${encodeURIComponent(redirectUri)}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.authUrl) {
-          window.location.href = data.authUrl;
-        } else {
-          throw new Error('Không nhận được liên kết xác thực từ hệ thống.');
-        }
-      } else {
-        throw new Error('Không thể khởi tạo liên kết kết nối Google.');
-      }
-    } catch (err: any) {
-      setErrorText(err.message || 'Lỗi khởi tạo liên kết Google.');
-      setTimeout(() => setErrorText(null), 4500);
-    }
+    const redirectUri = window.location.href.split('#')[0]; // Current page minus hash
+    const scope = 'https://www.googleapis.com/auth/spreadsheets';
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${googleClientId.trim()}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=token&scope=${encodeURIComponent(scope)}`;
+    
+    window.location.href = authUrl;
   };
 
   // Filter States
@@ -3634,30 +3627,6 @@ export default function PersonnelManager({
                     {window.location.origin}/
                   </p>
                 </div>
-
-                {/* 403 Error Solution Guide Box */}
-                <div className="bg-red-50 dark:bg-red-950/10 border border-red-200 dark:border-red-900/50 p-3 rounded-lg text-[10px] space-y-2">
-                  <span className="font-black text-red-700 dark:text-red-400 block flex items-center gap-1.5 uppercase font-sans">
-                    🚨 CÁCH KHẮC PHỤC TRIỆT ĐỂ LỖI 403 TRÊN TRANG ĐĂNG NHẬP GOOGLE:
-                  </span>
-                  <p className="text-slate-700 dark:text-slate-350 leading-relaxed font-semibold">
-                    Khi bạn nhấn nút <strong>"Kết nối Google Account"</strong>, nếu Google báo lỗi <strong>403 (Rất tiếc, bạn không có quyền truy cập vào trang này)</strong>, đó là vì cấu hình trong tài khoản Google Cloud Console của bạn bị chặn. Hãy xử lý theo một trong hai cách cực kỳ nhanh sau:
-                  </p>
-                  <div className="space-y-1.5 pl-3.5 list-decimal font-medium text-slate-600 dark:text-slate-400">
-                    <p className="flex items-start gap-1.5">
-                      <span className="font-black text-red-600 dark:text-red-400">Cách A:</span>
-                      <span><strong>Thêm Email của bạn vào Test Users (Khuyên Dùng):</strong> Vào trang quản trị Google Cloud &gt; <strong className="text-slate-800 dark:text-slate-200">OAuth consent screen</strong> &gt; Cuộn xuống dưới cùng tìm mục <strong className="text-slate-800 dark:text-slate-200">"Test users"</strong> &gt; Nhấn <strong className="text-slate-850 dark:text-slate-150">"+ Add Users"</strong> &gt; Nhập chính xác địa chỉ Gmail của bạn (<code className="bg-slate-200/60 dark:bg-slate-800 px-1 rounded text-[9px] font-bold">minhduc0581@gmail.com</code>) rồi lưu lại. Google sẽ cho phép bạn đăng nhập ngay lập tức!</span>
-                    </p>
-                    <p className="flex items-start gap-1.5 mt-1">
-                      <span className="font-black text-red-600 dark:text-red-400">Cách B:</span>
-                      <span><strong>Chuyển màn hình đồng ý sang External (Bên ngoài):</strong> Đảm bảo mục <strong>User Type</strong> trên OAuth consent screen đang được đặt là <strong>External</strong> thay vì <strong>Internal</strong> (vì loại Internal chỉ cho phép email doanh nghiệp Google Workspace đăng nhập).</span>
-                    </p>
-                    <p className="flex items-start gap-1.5 mt-1">
-                      <span className="font-black text-emerald-600 dark:text-emerald-400">Cách C (Nhanh nhất):</span>
-                      <span>Nếu bạn không muốn thiết lập Google Cloud phức tạp, hãy kéo lên trên sử dụng <strong className="text-indigo-650 dark:text-indigo-400">Cách 1 (OAuth Playground)</strong>. Bạn chỉ cần click 3 cái là có ngay Access Token để dán trực tiếp, hoạt động 100% không lo lỗi 403!</span>
-                    </p>
-                  </div>
-                </div>
               </div>
             </div>
           </div>
@@ -3816,33 +3785,6 @@ export default function PersonnelManager({
                     className="w-full text-xs font-mono border border-slate-250 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-950 text-slate-850 dark:text-slate-200 p-2 focus:outline-hidden focus:ring-1 focus:ring-indigo-505"
                   />
                 </div>
-              </div>
-
-              {/* Step-by-Step Instructions for Google Client Secret & ID */}
-              <div className="bg-slate-100/60 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800/80 rounded-lg p-3.5 space-y-2 mt-2">
-                <span className="text-[10.5px] font-black text-indigo-700 dark:text-indigo-400 block flex items-center gap-1.5 font-sans uppercase">
-                  📋 HƯỚNG DẪN CHI TIẾT CÁCH LẤY GOOGLE CLIENT ID & CLIENT SECRET:
-                </span>
-                <ol className="list-decimal list-inside text-[10.5px] text-slate-650 dark:text-slate-400 space-y-2 leading-relaxed font-semibold">
-                  <li>Truy cập trang quản trị <a href="https://console.cloud.google.com" target="_blank" rel="noreferrer" className="text-indigo-600 dark:text-indigo-400 hover:underline">Google Cloud Console</a>.</li>
-                  <li>Tạo một <strong>Dự án mới (Project)</strong> hoặc chọn dự án hiện có của bạn.</li>
-                  <li>Truy cập menu bên trái: <strong>APIs & Services (API & Dịch vụ)</strong> &gt; <strong>Library (Thư viện)</strong> &gt; Tìm kiếm và kích hoạt (Enable) <strong>Google Sheets API</strong>.</li>
-                  <li>Truy cập mục <strong>OAuth consent screen (Màn hình đồng ý OAuth)</strong>:
-                    <ul className="list-disc list-inside pl-4 mt-1 space-y-0.5 font-medium text-slate-500 dark:text-slate-450">
-                      <li>Chọn loại người dùng là <strong>External (Bên ngoài)</strong> rồi nhấn Create.</li>
-                      <li>Điền đầy đủ thông tin bắt buộc (Tên ứng dụng, Email hỗ trợ, Email liên hệ nhà phát triển) rồi nhấn Save.</li>
-                      <li>Sau khi tạo xong, hãy nhấn nút <strong>"Publish App"</strong> để chuyển trạng thái từ <i>Testing (Thử nghiệm)</i> sang <i>In Production (Chính thức)</i> (hoặc thêm Gmail của bạn vào mục <i>Test Users</i>).</li>
-                    </ul>
-                  </li>
-                  <li>Truy cập mục <strong>Credentials (Thông tin xác thực)</strong>:
-                    <ul className="list-disc list-inside pl-4 mt-1 space-y-0.5 font-medium text-slate-500 dark:text-slate-450">
-                      <li>Nhấp chuột vào nút <strong>+ Create Credentials</strong> &gt; Chọn <strong>OAuth client ID</strong>.</li>
-                      <li>Mục <strong>Application type</strong>: Chọn <strong>Web application (Ứng dụng Web)</strong>.</li>
-                      <li>Mục <strong>Authorized redirect URIs (URI chuyển hướng được ủy quyền)</strong>: Nhấn <i>Add URI</i> và điền chính xác đường dẫn hiện tại của bạn: <code className="bg-slate-200 dark:bg-slate-900 px-1 py-0.5 rounded text-[9.5px] font-mono font-bold text-indigo-650">{window.location.origin}/</code></li>
-                    </ul>
-                  </li>
-                  <li>Nhấn nút <strong>Create (Tạo)</strong>. Một hộp thoại hiển thị sẽ cung cấp đầy đủ cả hai mã: <strong className="text-slate-800 dark:text-slate-250">Your Client ID</strong> và <strong className="text-slate-800 dark:text-slate-250">Your Client Secret</strong>! Sao chép hai chuỗi ký tự này và dán trực tiếp vào các ô cấu hình ở trên để kích hoạt đồng bộ chạy ngầm an toàn.</li>
-                </ol>
               </div>
             </div>
 

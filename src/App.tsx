@@ -122,8 +122,7 @@ export default function App() {
   const fetchAllData = async () => {
     setIsSyncing(true);
     try {
-      const currentRole = currentUserRef.current?.role || '';
-      const res = await fetch(`/api/all-data?role=${encodeURIComponent(currentRole)}`);
+      const res = await fetch('/api/all-data');
       if (!res.ok) {
         if (res.status === 429) {
           console.warn("Rate limit (429) hit for /api/all-data. Falling back to cached state.");
@@ -131,13 +130,6 @@ export default function App() {
         }
         throw new Error(`Fetch failed: Status ${res.status}`);
       }
-      
-      const contentType = res.headers.get("content-type");
-      if (!contentType || !contentType.includes("application/json")) {
-        console.warn("Máy chủ đang khởi động hoặc mất kết nối API tạm thời. Đang thử lại...");
-        return;
-      }
-      
       const data = await res.json();
 
       const reportsData = data.reports;
@@ -268,79 +260,7 @@ export default function App() {
   // Centralized Google OAuth parsing & Restore OAuth tab/subtab location across page reloads
   useEffect(() => {
     let hasParsedToken = false;
-    
-    // Check for Authorization Code Flow callback
-    const urlParams = new URLSearchParams(window.location.search);
-    const code = urlParams.get('code');
-    
-    if (code) {
-      hasParsedToken = true;
-      const redirectUri = window.location.href.split('#')[0].split('?')[0];
-      
-      setIsSyncing(true);
-      fetch('/api/oauth/exchange', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, redirectUri })
-      })
-      .then(res => {
-        if (!res.ok) {
-          throw new Error('Đường truyền token gặp lỗi.');
-        }
-        return res.json();
-      })
-      .then(data => {
-        if (data.success && data.googleAccessToken) {
-          localStorage.setItem('google_access_token', data.googleAccessToken);
-          
-          // Trigger optimistic UI update
-          setSystemSettings(prev => ({
-            ...prev,
-            googleAccessToken: data.googleAccessToken
-          }));
-
-          // Retrieve restore targets
-          const restoreTab = localStorage.getItem('oauth_restore_tab');
-          const restoreSubTab = localStorage.getItem('oauth_restore_subtab');
-          if (restoreTab) {
-            setActiveTab(restoreTab as any);
-            localStorage.removeItem('oauth_restore_tab');
-            
-            if (restoreTab === 'personnel') {
-              localStorage.setItem('oauth_personnel_success', 'true');
-            } else if (restoreTab === 'report') {
-              localStorage.setItem('oauth_open_sheets_modal', 'true');
-              localStorage.setItem('oauth_report_success', 'true');
-            }
-          }
-          if (restoreSubTab) {
-            setAdminSubTab(restoreSubTab as any);
-            localStorage.removeItem('oauth_restore_subtab');
-          }
-          
-          // Notify success
-          setActiveToast({
-            id: "oauth_success_" + Date.now(),
-            title: "Kết nối tài khoản Google thành công",
-            content: "Hệ thống đã xác thực và liên kết an toàn với Google Sheets ở máy chủ.",
-            type: "system",
-            timestamp: new Date().toLocaleTimeString(),
-            read: false
-          });
-        } else {
-          console.error("Exchange token response error:", data.error);
-        }
-        // Clear code query parameter from address bar
-        window.history.replaceState(null, '', window.location.pathname + window.location.hash);
-      })
-      .catch(err => {
-        console.error("Failed to exchange OAuth authorization code:", err);
-        window.history.replaceState(null, '', window.location.pathname + window.location.hash);
-      })
-      .finally(() => {
-        setIsSyncing(false);
-      });
-    } else if (window.location.hash) {
+    if (window.location.hash) {
       const hash = window.location.hash.substring(1);
       const params = new URLSearchParams(hash);
       const token = params.get('access_token');

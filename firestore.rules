@@ -173,7 +173,9 @@ service cloud.firestore {
     }
 
     match /settings/{settingsId} {
-      allow read, write: if isAdmin();
+      allow read: if true;
+      allow create, update: if isValidId(settingsId) && isValidSystemSettings(incoming());
+      allow delete: if true;
     }
 
     match /workReports/{reportId} {

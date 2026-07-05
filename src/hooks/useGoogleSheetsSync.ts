@@ -48,27 +48,22 @@ export function useGoogleSheetsSync(
   const hasAutoRefresh = !!(systemSettings?.googleRefreshToken && systemSettings?.googleClientId && systemSettings?.googleClientSecret);
   const isGoogleConnected = !!googleAccessToken || hasAutoRefresh;
 
-  const handleOAuthConnect = async () => {
+  const handleOAuthConnect = (clientId?: any) => {
+    const passedClientId = typeof clientId === 'string' ? clientId : '';
+    const freshClientId = passedClientId || systemSettings?.googleClientId || '';
+    if (typeof freshClientId !== 'string' || !freshClientId.trim()) {
+      alert('Vui lòng cấu hình Google Client ID trước trong mục Quản trị hệ thống.');
+      return;
+    }
     // Save current state to restore after redirect
     localStorage.setItem('oauth_restore_tab', 'report');
     localStorage.setItem('oauth_open_sheets_modal', 'true');
 
-    try {
-      const redirectUri = window.location.href.split('#')[0].split('?')[0]; // Current page minus hash & query
-      const res = await fetch(`/api/oauth/auth-url?redirect_uri=${encodeURIComponent(redirectUri)}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.authUrl) {
-          window.location.href = data.authUrl;
-        } else {
-          throw new Error('Không nhận được liên kết xác thực từ hệ thống.');
-        }
-      } else {
-        throw new Error('Không thể khởi tạo liên kết kết nối Google.');
-      }
-    } catch (err: any) {
-      alert(err.message || 'Lỗi kết nối Google.');
-    }
+    const redirectUri = window.location.href.split('#')[0]; // Current page minus hash
+    const scope = 'https://www.googleapis.com/auth/spreadsheets';
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${freshClientId.trim()}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=token&scope=${encodeURIComponent(scope)}`;
+    
+    window.location.href = authUrl;
   };
 
   const handleSyncToSheets = (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => {
