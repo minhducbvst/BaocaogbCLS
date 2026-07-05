@@ -1,0 +1,263 @@
+import { useState, useEffect } from 'react';
+
+export interface SyncMessage {
+  type: 'success' | 'error';
+  text: string;
+  syncType?: string;
+  overwrite?: boolean;
+  details?: any;
+}
+
+export interface ConfirmSync {
+  timeRange: 'day' | 'week' | 'month' | 'year';
+  overwrite: boolean;
+}
+
+export function useGoogleSheetsSync(
+  systemSettings: any,
+  currentUser: any,
+  activeDate: string,
+  onRefreshData?: () => Promise<void> | void
+) {
+  const [googleAccessToken, setGoogleAccessToken] = useState(() => localStorage.getItem('google_access_token') || '');
+  const [googleSpreadsheetUrl, setGoogleSpreadsheetUrl] = useState(() => localStorage.getItem('google_spreadsheet_url') || '');
+  const [isGoogleSyncModalOpen, setIsGoogleSyncModalOpen] = useState(false);
+  const [sheetsSyncMessage, setSheetsSyncMessage] = useState<SyncMessage | null>(null);
+  const [isSyncingSheets, setIsSyncingSheets] = useState(false);
+  const [isPullingSheets, setIsPullingSheets] = useState(false);
+  const [syncSelectedDate, setSyncSelectedDate] = useState(activeDate);
+
+  const [confirmSheetSync, setConfirmSheetSync] = useState<ConfirmSync | null>(null);
+  const [confirmSheetPull, setConfirmSheetPull] = useState<ConfirmSync | null>(null);
+
+  useEffect(() => {
+    setSyncSelectedDate(activeDate);
+  }, [activeDate]);
+
+  useEffect(() => {
+    if (systemSettings) {
+      if (systemSettings.googleAccessToken !== undefined && systemSettings.googleAccessToken !== googleAccessToken) {
+        setGoogleAccessToken(systemSettings.googleAccessToken);
+      }
+      if (systemSettings.googleSpreadsheetUrl !== undefined && systemSettings.googleSpreadsheetUrl !== googleSpreadsheetUrl) {
+        setGoogleSpreadsheetUrl(systemSettings.googleSpreadsheetUrl);
+      }
+    }
+  }, [systemSettings, googleAccessToken, googleSpreadsheetUrl]);
+
+  const hasAutoRefresh = !!(systemSettings?.googleRefreshToken && systemSettings?.googleClientId && systemSettings?.googleClientSecret);
+  const isGoogleConnected = !!googleAccessToken || hasAutoRefresh;
+
+  const handleOAuthConnect = async () => {
+    // Save current state to restore after redirect
+    localStorage.setItem('oauth_restore_tab', 'report');
+    localStorage.setItem('oauth_open_sheets_modal', 'true');
+
+    try {
+      const redirectUri = window.location.href.split('#')[0].split('?')[0]; // Current page minus hash & query
+      const res = await fetch(`/api/oauth/auth-url?redirect_uri=${encodeURIComponent(redirectUri)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.authUrl) {
+          window.location.href = data.authUrl;
+        } else {
+          throw new Error('Không nhận được liên kết xác thực từ hệ thống.');
+        }
+      } else {
+        throw new Error('Không thể khởi tạo liên kết kết nối Google.');
+      }
+    } catch (err: any) {
+      alert(err.message || 'Lỗi kết nối Google.');
+    }
+  };
+
+  const handleSyncToSheets = (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => {
+    const freshToken = localStorage.getItem('google_access_token') || '';
+    const freshUrl = localStorage.getItem('google_spreadsheet_url') || '';
+    
+    setGoogleAccessToken(freshToken);
+    setGoogleSpreadsheetUrl(freshUrl);
+
+    if (!freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl) {
+      setSheetsSyncMessage({ type: 'error', text: 'Vui lòng thiết lập đường dẫn liên kết Google Sheets trong mục Quản trị hệ thống > Đồng bộ Google Sheets.' });
+      return;
+    }
+    if (!freshToken.trim() && !hasAutoRefresh && !systemSettings?.googleAccessToken) {
+      setSheetsSyncMessage({ type: 'error', text: 'Vui lòng kết nối tài khoản Google hoặc nhập Access Token trong mục Quản trị hệ thống > Đồng bộ Google Sheets trước.' });
+      return;
+    }
+
+    setConfirmSheetSync({ timeRange, overwrite });
+  };
+
+  const proceedSyncToSheets = async (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => {
+    setIsSyncingSheets(true);
+    setSheetsSyncMessage(null);
+
+    const freshToken = localStorage.getItem('google_access_token') || googleAccessToken;
+    const freshUrl = localStorage.getItem('google_spreadsheet_url') || googleSpreadsheetUrl;
+
+    try {
+      const d = new Date(syncSelectedDate);
+      const month = d.getMonth() + 1; // 1-12
+      const year = d.getFullYear();
+
+      const response = await fetch('/api/sheets/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          month,
+          year,
+          accessToken: freshToken,
+          spreadsheetUrl: freshUrl,
+          syncAllMonth: timeRange === 'month',
+          syncType: timeRange,
+          overwrite,
+          date: syncSelectedDate,
+          activeUser: currentUser?.name
+        })
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setSheetsSyncMessage({
+          type: 'success',
+          text: data.message || 'Đồng bộ Google Sheets thành công!',
+          syncType: data.syncType,
+          overwrite: data.overwrite,
+          details: data.details
+        });
+      } else {
+        if (response.status === 401 || data.reauthRequired || (data.error && (data.error.includes("401") || data.error.includes("UNAUTHENTICATED") || data.error.includes("credentials")))) {
+          setSheetsSyncMessage({
+            type: 'error',
+            text: 'Mã Access Token kết nối Google Sheets đã hết hạn hoặc không hợp lệ. Vui lòng vào Quản trị hệ thống > Đồng bộ Google Sheets để kết nối và cấp quyền lại tài khoản Google của bạn.'
+          });
+        } else {
+          setSheetsSyncMessage({
+            type: 'error',
+            text: data.error || 'Lỗi đồng bộ Google Sheets.'
+          });
+        }
+      }
+    } catch (err: any) {
+      setSheetsSyncMessage({
+        type: 'error',
+        text: 'Lỗi kết nối mạng: Không thể liên lạc được với máy chủ.'
+      });
+    } finally {
+      setIsSyncingSheets(false);
+    }
+  };
+
+  const handlePullFromSheets = (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => {
+    const freshToken = localStorage.getItem('google_access_token') || '';
+    const freshUrl = localStorage.getItem('google_spreadsheet_url') || '';
+
+    setGoogleAccessToken(freshToken);
+    setGoogleSpreadsheetUrl(freshUrl);
+
+    if (!freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl) {
+      setSheetsSyncMessage({ type: 'error', text: 'Vui lòng thiết lập đường dẫn liên kết Google Sheets trong mục Quản trị hệ thống > Đồng bộ Google Sheets.' });
+      return;
+    }
+    if (!freshToken.trim() && !hasAutoRefresh && !systemSettings?.googleAccessToken) {
+      setSheetsSyncMessage({ type: 'error', text: 'Vui lòng kết nối tài khoản Google hoặc nhập Access Token trong mục Quản trị hệ thống > Đồng bộ Google Sheets trước.' });
+      return;
+    }
+
+    setConfirmSheetPull({ timeRange, overwrite });
+  };
+
+  const proceedPullFromSheets = async (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => {
+    setIsPullingSheets(true);
+    setSheetsSyncMessage(null);
+
+    const freshToken = localStorage.getItem('google_access_token') || googleAccessToken;
+    const freshUrl = localStorage.getItem('google_spreadsheet_url') || googleSpreadsheetUrl;
+
+    try {
+      const d = new Date(syncSelectedDate);
+      const month = d.getMonth() + 1; // 1-12
+      const year = d.getFullYear();
+
+      const response = await fetch('/api/sheets/pull', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          month,
+          year,
+          accessToken: freshToken,
+          spreadsheetUrl: freshUrl,
+          pullAllMonth: timeRange === 'month',
+          syncType: timeRange,
+          overwrite,
+          date: syncSelectedDate,
+          activeUser: currentUser?.name
+        })
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        setSheetsSyncMessage({
+          type: 'success',
+          text: data.message || 'Tải dữ liệu từ Google Sheets thành công!'
+        });
+        if (onRefreshData) {
+          await onRefreshData();
+        }
+      } else {
+        if (response.status === 401 || data.reauthRequired || (data.error && (data.error.includes("401") || data.error.includes("UNAUTHENTICATED") || data.error.includes("credentials")))) {
+          setSheetsSyncMessage({
+            type: 'error',
+            text: 'Mã Access Token kết nối Google Sheets đã hết hạn hoặc không hợp lệ. Vui lòng vào Quản trị hệ thống > Đồng bộ Google Sheets để kết nối và cấp quyền lại tài khoản Google của bạn.'
+          });
+        } else {
+          setSheetsSyncMessage({
+            type: 'error',
+            text: data.error || 'Lỗi tải dữ liệu từ Google Sheets.'
+          });
+        }
+      }
+    } catch (err: any) {
+      setSheetsSyncMessage({
+        type: 'error',
+        text: 'Lỗi kết nối mạng: Không thể liên lạc được với máy chủ.'
+      });
+    } finally {
+      setIsPullingSheets(false);
+    }
+  };
+
+  return {
+    googleAccessToken,
+    setGoogleAccessToken,
+    googleSpreadsheetUrl,
+    setGoogleSpreadsheetUrl,
+    isGoogleSyncModalOpen,
+    setIsGoogleSyncModalOpen,
+    sheetsSyncMessage,
+    setSheetsSyncMessage,
+    isSyncingSheets,
+    isPullingSheets,
+    syncSelectedDate,
+    setSyncSelectedDate,
+    confirmSheetSync,
+    setConfirmSheetSync,
+    confirmSheetPull,
+    setConfirmSheetPull,
+    isGoogleConnected,
+    hasAutoRefresh,
+    handleOAuthConnect,
+    handleSyncToSheets,
+    proceedSyncToSheets,
+    handlePullFromSheets,
+    proceedPullFromSheets
+  };
+}

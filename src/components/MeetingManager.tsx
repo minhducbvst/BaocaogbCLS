@@ -1195,12 +1195,12 @@ export default function MeetingManager({
                   type="button"
                   onClick={triggerAIGenerate}
                   disabled={isGeneratingAI || !notesText}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-extrabold text-xs shadow-sm shadow-indigo-100 disabled:opacity-50 transition cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-50 dark:disabled:bg-indigo-950/30 text-white disabled:text-indigo-600 dark:disabled:text-indigo-400 font-extrabold text-xs shadow-sm shadow-indigo-100 disabled:opacity-100 transition cursor-pointer border border-transparent disabled:border-indigo-200 dark:disabled:border-indigo-900/50"
                 >
                   {isGeneratingAI ? (
                     <>
-                      <Cpu className="w-4 h-4 animate-spin text-indigo-200" />
-                      AI đang đồng bộ dữ liêu & tổng hợp...
+                      <Cpu className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400" />
+                      AI đang đồng bộ dữ liệu & tổng hợp...
                     </>
                   ) : (
                     <>

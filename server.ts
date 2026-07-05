@@ -10,6 +10,14 @@ import {
   saveDocument,
   deleteDocument
 } from "./src/utils/firebaseServer";
+import {
+  getFreshAccessToken as gsGetFreshAccessToken,
+  googleFetch as gsGoogleFetch,
+  autoRefreshGoogleTokenIfNeeded as gsAutoRefreshGoogleTokenIfNeeded,
+  rowMetadata,
+  getColLetter,
+  formatCellVal
+} from "./src/services/googleSheetsService";
 
 dotenv.config();
 
@@ -578,24 +586,109 @@ let workReports = [
 
 // API Endpoints
 
+// Helper to sanitize settings before sending to non-admin or public clients
+function getSanitizedSettings(role?: any) {
+  const sanitized = { ...systemSettings };
+  if (role !== "admin") {
+    if (sanitized.googleRefreshToken) sanitized.googleRefreshToken = "********";
+    if (sanitized.googleClientSecret) sanitized.googleClientSecret = "********";
+    if (sanitized.telegramBotToken) sanitized.telegramBotToken = "********";
+  }
+  return sanitized;
+}
+
 // Combined Bootstrap / All Data API to prevent multiple parallel HTTP requests causing 429 rate limit
 app.get("/api/all-data", async (req, res) => {
   await autoRefreshGoogleTokenIfNeeded();
+  const sanitized = getSanitizedSettings(req.query.role);
   res.json({
     reports: reports,
     meetings: meetings,
     notifications: notifications,
     users: serverUsers,
     departments: serverDepartments,
-    settings: systemSettings,
+    settings: sanitized,
     procedures: serverProcedures
   });
+});
+
+// Secure Google OAuth 2.0 Authorization Code Flow Endpoints
+app.get("/api/oauth/auth-url", (req, res) => {
+  const redirectUri = (req.query.redirect_uri as string) || `${process.env.APP_URL || "http://localhost:3000"}/`;
+  const clientId = process.env.GOOGLE_CLIENT_ID || systemSettings.googleClientId || "1067215171120-g7a7fge4vbe050m3oabm896v1k6g6m2f.apps.googleusercontent.com";
+  const scope = "https://www.googleapis.com/auth/spreadsheets";
+  
+  // prompt=consent and access_type=offline are required to obtain a refresh_token from Google OAuth
+  const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=consent`;
+  res.json({ authUrl });
+});
+
+app.post("/api/oauth/exchange", async (req, res) => {
+  const { code, redirectUri } = req.body;
+  if (!code || !redirectUri) {
+    return res.status(400).json({ error: "Thiếu mã xác thực (code) hoặc redirectUri để thực hiện trao đổi token." });
+  }
+
+  const clientId = process.env.GOOGLE_CLIENT_ID || systemSettings.googleClientId || "1067215171120-g7a7fge4vbe050m3oabm896v1k6g6m2f.apps.googleusercontent.com";
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET || systemSettings.googleClientSecret || "";
+
+  if (!clientSecret) {
+    console.warn("[OAuth Exchange] Cảnh báo: GOOGLE_CLIENT_SECRET chưa được cấu hình trong file môi trường (.env) hoặc settings.");
+  }
+
+  try {
+    console.log("[OAuth Exchange] Đang trao đổi authorization code lấy access token và refresh token từ Google...");
+    const tokenUrl = "https://oauth2.googleapis.com/token";
+    const params = new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code"
+    });
+
+    const response = await fetch(tokenUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: params.toString()
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error(`Google token endpoint returned status ${response.status}: ${errText}`);
+    }
+
+    const data = await response.json() as any;
+    const accessToken = data.access_token;
+    const refreshToken = data.refresh_token;
+
+    // Save tokens and update system settings
+    systemSettings.googleAccessToken = accessToken;
+    systemSettings.googleTokenRefreshedAt = Date.now();
+    if (refreshToken) {
+      systemSettings.googleRefreshToken = refreshToken;
+      console.log("[OAuth Exchange] Đã nhận được Refresh Token mới từ Google.");
+    }
+    systemSettings.googleClientId = clientId;
+
+    await saveDocument("settings", "global", systemSettings);
+
+    res.json({
+      success: true,
+      googleAccessToken: accessToken,
+      googleRefreshToken: refreshToken ? "configured" : "existing"
+    });
+  } catch (err: any) {
+    console.error("[OAuth Exchange] Lỗi nghiêm trọng khi trao đổi token:", err?.message || err);
+    res.status(500).json({ error: `Trao đổi mã xác thực thất bại: ${err.message}` });
+  }
 });
 
 // Settings API
 app.get("/api/settings", async (req, res) => {
   await autoRefreshGoogleTokenIfNeeded();
-  res.json(systemSettings);
+  const sanitized = getSanitizedSettings(req.query.role);
+  res.json(sanitized);
 });
 
 app.post("/api/settings", (req, res) => {
@@ -654,9 +747,21 @@ app.post("/api/settings", (req, res) => {
     }
   }
 
+  // Prevent overwriting existing secure credentials with obfuscation placeholders
+  const cleanSettings = { ...newSettings };
+  if (cleanSettings.googleRefreshToken === "********") {
+    cleanSettings.googleRefreshToken = systemSettings.googleRefreshToken;
+  }
+  if (cleanSettings.googleClientSecret === "********") {
+    cleanSettings.googleClientSecret = systemSettings.googleClientSecret;
+  }
+  if (cleanSettings.telegramBotToken === "********") {
+    cleanSettings.telegramBotToken = systemSettings.telegramBotToken;
+  }
+
   systemSettings = {
     ...systemSettings,
-    ...newSettings
+    ...cleanSettings
   };
 
   // Ensure essential defaults are kept if they became falsy
@@ -680,7 +785,7 @@ app.post("/api/settings", (req, res) => {
   saveDocument("settings", "global", systemSettings);
   saveDocument("auditLogs", newLog.id, newLog);
 
-  res.json({ success: true, settings: systemSettings });
+  res.json({ success: true, settings: getSanitizedSettings("admin") });
 });
 
 app.post("/api/upload-logo", (req, res) => {
@@ -2507,63 +2612,7 @@ app.post("/api/sheets/sync", async (req, res) => {
     resolvedSheetNamesMap[ymKey] = resolvedSheetName || sheetNameNormal;
   }
 
-  // Helper to map colIndex to Letter
-  const getColLetter = (idx: number): string => {
-    let letter = "";
-    let temp = idx;
-    while (temp >= 0) {
-      letter = String.fromCharCode((temp % 26) + 65) + letter;
-      temp = Math.floor(temp / 26) - 1;
-    }
-    return letter;
-  };
-
-  // Helper value converter (0 is empty to keep sheets clean, same as template image)
-  const formatCellVal = (val: any) => {
-    if (val === 0 || val === "0" || val === null || val === undefined) {
-      return "";
-    }
-    return Number(val);
-  };
-
   const dataPayload: any[] = [];
-  const rowMetadata = [
-    { row: 7, id: 'sieuAm_tim', group: 'sieuAm' },
-    { row: 8, id: 'sieuAm_mach', group: 'sieuAm' },
-    { row: 9, id: 'sieuAm_thai4d', group: 'sieuAm' },
-    { row: 10, id: 'sieuAm_tongquat', group: 'sieuAm' },
-    { row: 11, id: 'sieuAm_danHoi', group: 'sieuAm' },
-    { row: 12, id: 'sieuAm_canThiep', group: 'sieuAm' },
-    { row: 13, id: null, type: 'sum', group: 'sieuAm' },
-    { row: 14, id: 'noiSoi_daDay', group: 'noiSoi' },
-    { row: 15, id: 'noiSoi_daiTrucTrang', group: 'noiSoi' },
-    { row: 16, id: 'noiSoi_trucTrang', group: 'noiSoi' },
-    { row: 17, id: 'noiSoi_sigma', group: 'noiSoi' },
-    { row: 18, id: 'noiSoi_thutThao', group: 'noiSoi' },
-    { row: 19, id: 'noiSoi_catPolyp', group: 'noiSoi' },
-    { row: 20, id: 'noiSoi_clotest', group: 'noiSoi' },
-    { row: 21, id: 'noiSoi_gayMeDaDayDaiTrang', group: 'noiSoi' },
-    { row: 22, id: 'noiSoi_gayMeDon', group: 'noiSoi' },
-    { row: 23, id: null, type: 'sum', group: 'noiSoi' },
-    { row: 24, id: 'xQuang_thuong', group: 'xQuang' },
-    { row: 25, id: 'xQuang_dacBiet', group: 'xQuang' },
-    { row: 26, id: 'xQuang_clvt', group: 'xQuang' },
-    { row: 27, id: null, type: 'sum', group: 'xQuang' },
-    { row: 28, id: 'dienTim_thuong', group: 'dienTim' },
-    { row: 29, id: 'dienTim_luuHuyetNao', group: 'dienTim' },
-    { row: 30, id: 'xetNghiem_sinhHoa', group: 'xetNghiem' },
-    { row: 31, id: 'xetNghiem_huyetHoc', group: 'xetNghiem' },
-    { row: 32, id: 'xetNghiem_nuocTieu', group: 'xetNghiem' },
-    { row: 33, id: 'xetNghiem_viSinh', group: 'xetNghiem' },
-    { row: 34, id: 'xetNghiem_mienDich', group: 'xetNghiem' },
-    { row: 35, id: 'xetNghiem_melatec', group: 'xetNghiem' },
-    { row: 36, id: 'xetNghiem_hopeHpv', group: 'xetNghiem' },
-    { row: 37, id: 'xetNghiem_hopePap', group: 'xetNghiem' },
-    { row: 38, id: 'xetNghiem_teBao', group: 'xetNghiem' },
-    { row: 39, id: 'xetNghiem_thinPrep', group: 'xetNghiem' },
-    { row: 40, id: null, type: 'sum', group: 'xetNghiem' },
-    { row: 41, id: null, type: 'grand_total' }
-  ];
 
   // Construct target range strings for each report in reportsToSync
   const rangesToGet = reportsToSync.map(rep => {
@@ -3437,98 +3486,21 @@ function getYesterdayDateInVietnam() {
 }
 
 async function getFreshAccessToken(clientId: string, clientSecret: string, refreshToken: string): Promise<string> {
-  const response = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: refreshToken,
-      grant_type: "refresh_token",
-    }),
-  });
-  if (!response.ok) {
-    throw new Error(`Failed to refresh token: ${await response.text()}`);
-  }
-  const data = await response.json() as any;
-  return data.access_token;
+  return gsGetFreshAccessToken(clientId, clientSecret, refreshToken);
 }
 
 async function googleFetch(url: string, options: RequestInit = {}): Promise<Response> {
-  let token = systemSettings.googleAccessToken || "";
-  
-  // If headers already have an Authorization, check if we need to override or use it
-  const headers = new Headers(options.headers || {});
-  if (token && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
-  
-  const currentOptions = { ...options, headers };
-  let response = await fetch(url, currentOptions);
-  
-  // Auto-refresh token if 401 Unauthorized and we have the refresh token credentials
-  if (
-    response.status === 401 &&
-    systemSettings.googleRefreshToken &&
-    systemSettings.googleClientId &&
-    systemSettings.googleClientSecret
-  ) {
-    try {
-      console.log("[googleFetch] Got 401 Unauthorized from Google API. Attempting automatic token refresh...");
-      const freshToken = await getFreshAccessToken(
-        systemSettings.googleClientId,
-        systemSettings.googleClientSecret,
-        systemSettings.googleRefreshToken
-      );
-      if (freshToken) {
-        systemSettings.googleAccessToken = freshToken;
-        systemSettings.googleTokenRefreshedAt = Date.now();
-        saveDocument("settings", "global", systemSettings);
-        console.log("[googleFetch] Token refreshed successfully. Retrying Google Sheets request...");
-        
-        // Retry the original request with the fresh token
-        const retryHeaders = new Headers(options.headers || {});
-        retryHeaders.set("Authorization", `Bearer ${freshToken}`);
-        response = await fetch(url, { ...options, headers: retryHeaders });
-      }
-    } catch (refreshErr: any) {
-      console.error("[googleFetch] Failed to auto-refresh token during retry:", refreshErr?.message || refreshErr);
-    }
-  }
-  
-  return response;
+  return gsGoogleFetch(url, options, systemSettings, async (updated) => {
+    Object.assign(systemSettings, updated);
+    await saveDocument("settings", "global", systemSettings);
+  });
 }
 
 async function autoRefreshGoogleTokenIfNeeded(): Promise<void> {
-  if (
-    systemSettings.googleRefreshToken &&
-    systemSettings.googleClientId &&
-    systemSettings.googleClientSecret
-  ) {
-    const tokenIsFalsy = !systemSettings.googleAccessToken;
-    const refreshedAt = systemSettings.googleTokenRefreshedAt || 0;
-    const timeElapsed = Date.now() - refreshedAt;
-    const shouldRefresh = tokenIsFalsy || timeElapsed > 50 * 60 * 1000; // 50 minutes
-
-    if (shouldRefresh) {
-      try {
-        console.log("[Auto-Connect] Checking/Refreshing Google Access Token from existing settings...");
-        const freshToken = await getFreshAccessToken(
-          systemSettings.googleClientId,
-          systemSettings.googleClientSecret,
-          systemSettings.googleRefreshToken
-        );
-        if (freshToken) {
-          systemSettings.googleAccessToken = freshToken;
-          systemSettings.googleTokenRefreshedAt = Date.now();
-          saveDocument("settings", "global", systemSettings);
-          console.log("[Auto-Connect] Successfully refreshed and saved Google Access Token.");
-        }
-      } catch (err: any) {
-        console.error("[Auto-Connect] Failed to automatically refresh Google Access Token:", err?.message || err);
-      }
-    }
-  }
+  return gsAutoRefreshGoogleTokenIfNeeded(systemSettings, async (updated) => {
+    Object.assign(systemSettings, updated);
+    await saveDocument("settings", "global", systemSettings);
+  });
 }
 
 async function sendTelegramMessage(botToken: string, chatId: string, message: string) {
@@ -3676,13 +3648,19 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
     let token = "";
     const apiKey = settings.googleApiKey || "";
     
-    if (settings.googleRefreshToken && settings.googleClientId && settings.googleClientSecret) {
+    const envClientId = process.env.GOOGLE_CLIENT_ID;
+    const envClientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    const clientId = envClientId || settings.googleClientId || "";
+    const clientSecret = envClientSecret || settings.googleClientSecret || "";
+    const refreshToken = settings.googleRefreshToken || "";
+    
+    if (refreshToken && clientId && clientSecret) {
       try {
         console.log("[Auto-Sync] Đang lấy Google Access Token mới từ Refresh Token...");
         token = await getFreshAccessToken(
-          settings.googleClientId,
-          settings.googleClientSecret,
-          settings.googleRefreshToken
+          clientId,
+          clientSecret,
+          refreshToken
         );
         if (token) {
           systemSettings.googleAccessToken = token;
@@ -4050,6 +4028,8 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
     let friendlyError = err?.message || String(err);
     if (friendlyError.includes("API_KEY_HTTP_REFERRER_BLOCKED") || friendlyError.includes("Requests from referer") || friendlyError.includes("blocked")) {
       friendlyError = "Lỗi API Key Google (HTTP 403 - Referrer Blocked): Google Cloud Console của bạn đang chặn yêu cầu từ tên miền này. Vui lòng vào Google Cloud Console -> APIs & Services -> Credentials, tìm API Key và thêm tên miền của ứng dụng (hoặc bỏ giới hạn HTTP referrers), hoặc sử dụng tính năng liên kết tài khoản Google (OAuth) trong mục Quản Lý Nhân Sự / Cấu Hình để đồng bộ không cần API Key.";
+    } else if (friendlyError.includes("HTTP 401") || friendlyError.includes("UNAUTHENTICATED") || friendlyError.includes("authentication credentials")) {
+      friendlyError = "Lỗi xác thực Google (HTTP 401 - Unauthenticated): Quyền truy cập Google Sheets đã hết hạn hoặc thông tin xác thực chưa chính xác. Vui lòng vào Quản trị hệ thống -> Đồng bộ Google Sheets, nhấn 'Kết nối Google Account' để đăng nhập lại hoặc sao chép mã Access Token mới từ Google OAuth Playground dán vào hệ thống.";
     }
 
     try {
