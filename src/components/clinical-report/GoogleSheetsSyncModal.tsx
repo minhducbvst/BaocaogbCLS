@@ -27,6 +27,9 @@ interface GoogleSheetsSyncModalProps {
   handleOAuthConnect: () => void;
   handleSyncToSheets: (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => void;
   handlePullFromSheets: (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => void;
+  syncProgress?: string;
+  syncPercent?: number;
+  syncJobStatus?: 'queued' | 'processing' | 'completed' | 'failed' | null;
 }
 
 export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
@@ -46,6 +49,9 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
   handleOAuthConnect,
   handleSyncToSheets,
   handlePullFromSheets,
+  syncProgress = '',
+  syncPercent = 0,
+  syncJobStatus = null,
 }) => {
   const [syncDirection, setSyncDirection] = useState<'push' | 'pull'>('push');
   const [syncTimeRange, setSyncTimeRange] = useState<'day' | 'week' | 'month' | 'year'>('day');
@@ -426,6 +432,35 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Real-time background sync progress */}
+          {isSyncingSheets && syncProgress && (
+            <div className="p-3.5 bg-indigo-50/50 dark:bg-indigo-950/10 border border-indigo-150/40 dark:border-indigo-900/30 rounded-lg space-y-2 shadow-3xs animate-slide-in">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black text-indigo-800 dark:text-indigo-400 uppercase tracking-wider font-sans flex items-center gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
+                  Tiến trình đồng bộ ngầm (Background Sync)
+                </span>
+                <span className="text-[11px] font-black text-indigo-700 dark:text-indigo-400 font-mono">
+                  {syncPercent}%
+                </span>
+              </div>
+              
+              <div className="w-full bg-slate-200 dark:bg-slate-850 rounded-full h-1.5 overflow-hidden">
+                <div 
+                  className="bg-indigo-650 dark:bg-indigo-500 h-full rounded-full transition-all duration-300 ease-out" 
+                  style={{ width: `${syncPercent}%` }}
+                />
+              </div>
+
+              <div className="flex items-start gap-1.5">
+                <span className="text-[11px]">⏳</span>
+                <p className="text-[11px] text-indigo-900 dark:text-indigo-300 font-bold leading-relaxed font-sans">
+                  {syncProgress}
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Sync message callback feedback */}
           {sheetsSyncMessage && (

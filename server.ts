@@ -589,8 +589,33 @@ let workReports = [
 // Combined Bootstrap / All Data API to prevent multiple parallel HTTP requests causing 429 rate limit
 app.get("/api/all-data", async (req, res) => {
   await autoRefreshGoogleTokenIfNeeded();
+  
+  let filteredReports = reports;
+  const startDate = req.query.startDate as string;
+  const endDate = req.query.endDate as string;
+  const month = req.query.month as string;
+  const year = req.query.year as string;
+
+  if (startDate || endDate) {
+    if (startDate) {
+      filteredReports = filteredReports.filter(r => r.date >= startDate);
+    }
+    if (endDate) {
+      filteredReports = filteredReports.filter(r => r.date <= endDate);
+    }
+  } else if (month && year) {
+    const prefix = `${year}-${month.padStart(2, '0')}`;
+    filteredReports = filteredReports.filter(r => r.date.startsWith(prefix));
+  } else {
+    // Default to the last 3 months
+    const threeMonthsAgo = new Date();
+    threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
+    const minDateStr = threeMonthsAgo.toISOString().split('T')[0];
+    filteredReports = filteredReports.filter(r => r.date >= minDateStr);
+  }
+
   res.json({
-    reports: reports,
+    reports: filteredReports,
     meetings: meetings,
     notifications: notifications,
     users: serverUsers,
@@ -970,7 +995,30 @@ app.delete("/api/procedures/:id", (req, res) => {
 
 // 1. Reports API
 app.get("/api/reports", (req, res) => {
-  res.json(reports);
+  let filteredReports = reports;
+  const startDate = req.query.startDate as string;
+  const endDate = req.query.endDate as string;
+  const month = req.query.month as string;
+  const year = req.query.year as string;
+
+  if (startDate || endDate) {
+    if (startDate) {
+      filteredReports = filteredReports.filter(r => r.date >= startDate);
+    }
+    if (endDate) {
+      filteredReports = filteredReports.filter(r => r.date <= endDate);
+    }
+  } else if (month && year) {
+    const prefix = `${year}-${month.padStart(2, '0')}`;
+    filteredReports = filteredReports.filter(r => r.date.startsWith(prefix));
+  } else {
+    // Default to the last 3 months
+    const threeMonthsAgo = new Date();
+    threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
+    const minDateStr = threeMonthsAgo.toISOString().split('T')[0];
+    filteredReports = filteredReports.filter(r => r.date >= minDateStr);
+  }
+  res.json(filteredReports);
 });
 
 // Personnel, Departments and Activity Logs APIs
@@ -1296,7 +1344,31 @@ app.delete("/api/departments/:id", (req, res) => {
 });
 
 app.get("/api/audit-logs", (req, res) => {
-  res.json(serverAuditLogs);
+  let filteredLogs = serverAuditLogs;
+  const limit = parseInt(req.query.limit as string || "100", 10);
+  const page = parseInt(req.query.page as string || "1", 10);
+  const startDate = req.query.startDate as string;
+  const endDate = req.query.endDate as string;
+
+  if (startDate) {
+    filteredLogs = filteredLogs.filter(log => log.timestamp >= startDate);
+  }
+  if (endDate) {
+    filteredLogs = filteredLogs.filter(log => log.timestamp <= endDate);
+  }
+
+  const totalCount = filteredLogs.length;
+  const startIndex = (page - 1) * limit;
+  const endIndex = startIndex + limit;
+  const paginatedLogs = filteredLogs.slice(startIndex, endIndex);
+
+  res.json({
+    logs: paginatedLogs,
+    totalCount,
+    page,
+    limit,
+    totalPages: Math.ceil(totalCount / limit)
+  });
 });
 
 app.post("/api/reports", (req, res) => {
@@ -2237,9 +2309,41 @@ function generateFallbackForecast(activeReports: any[]) {
   };
 }
 
+interface SyncJob {
+  id: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  progress: string;
+  percent: number;
+  message?: string;
+  error?: string;
+  timestamp: string;
+  syncType: string;
+  date?: string;
+  updatedRangesCount?: number;
+  details?: any;
+}
+
+const activeSyncJobs = new Map<string, SyncJob>();
+
+// Status Polling Endpoint
+app.get("/api/sheets/sync-status", (req, res) => {
+  const jobId = req.query.jobId as string;
+  if (!jobId) {
+    const jobsList = Array.from(activeSyncJobs.values())
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+      .slice(0, 10);
+    return res.json(jobsList);
+  }
+  const job = activeSyncJobs.get(jobId);
+  if (!job) {
+    return res.status(404).json({ error: "Không tìm thấy tiến trình đồng bộ này." });
+  }
+  res.json(job);
+});
+
 // 6. Google Sheets API Sync Endpoint
 app.post("/api/sheets/sync", async (req, res) => {
-  const { month, year, accessToken, spreadsheetUrl, syncAllMonth, date, syncType, overwrite } = req.body;
+  const { month, year, accessToken, spreadsheetUrl, syncAllMonth, date, syncType, overwrite, activeUser } = req.body;
 
   let activeToken = accessToken || systemSettings.googleAccessToken;
   
@@ -2275,655 +2379,687 @@ app.post("/api/sheets/sync", async (req, res) => {
     return res.status(400).json({ error: "Không tìm thấy Spreadsheet ID từ đường dẫn đã cung cấp." });
   }
 
-  // 1. Fetch spreadsheet metadata to check access token AND verify sheet existence
-  const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`;
-  let existingSheetTitles: string[] = [];
-  let sheetsList: any[] = [];
-  try {
-    const metaResponse = await googleFetch(metaUrl, {
-      headers: {
-        "Authorization": `Bearer ${cleanToken}`
-      }
-    });
-
-    if (!metaResponse.ok) {
-      let metaErrData: any = {};
-      try {
-        metaErrData = await metaResponse.json();
-      } catch (e) {
-        metaErrData = { error: { message: `HTTP status text: ${metaResponse.statusText}` } };
-      }
-      console.log("[Sheets API Sync Info] Metadata details fetched or failed:", JSON.stringify(metaErrData));
-      const status = metaResponse.status;
-      if (status === 401) {
-        return res.status(401).json({
-          error: "Mã kết nối Google Access Token đã hết hạn hoặc không hợp lệ (Lỗi 401).\n\nGiải pháp xử lý nhanh:\n1. Cuộn xuống và mở rộng mục 'Cài đặt liên kết (Google Sheets API)' màu đỏ phía dưới.\n2. Thực hiện lấy lại mã 'Access Token' mới qua OAuth Playground (Cách 1) hoặc click nút 'Kết nối Google Account' (Cách 2) để tiếp tục đồng bộ!"
-        });
-      } else if (status === 403) {
-        return res.status(403).json({
-          error: "Tài khoản Google liên kết không có quyền chỉnh sửa tài liệu Google Sheets này (Lỗi 403). Bạn cần:\n1. Kiểm tra xem đã đăng nhập đúng Google Account có quyền 'Chỉnh sửa' (Editor) hay chưa.\n2. Nếu đang dùng tài liệu mẫu của người khác, hãy chọn Tệp -> Tạo bản sao (File -> Make a copy) trên trang Google Sheets đó để tạo ra tài liệu cá nhân của riêng bạn, sau đó dán link tài liệu mới của bạn vào đây."
-        });
-      } else if (status === 404) {
-        return res.status(404).json({
-          error: "Không tìm thấy tài liệu Google Sheets này (Lỗi 404). Vui lòng kiểm tra lại chính xác đường dẫn Google Sheets của bạn."
-        });
-      } else {
-        const errMsg = metaErrData.error?.message || "Lỗi xác thực hoặc kết nối với Google API.";
-        return res.status(status).json({
-          error: `Không thể kết nối đến Google Sheets: ${errMsg}`
-        });
-      }
-    }
-
-    let metaData: any = {};
-    try {
-      metaData = await metaResponse.json();
-    } catch (e) {
-      return res.status(500).json({ error: "Phản hồi từ Google API không đúng định dạng JSON." });
-    }
-    sheetsList = (metaData.sheets || []).map((s: any) => ({
-      title: s.properties?.title || "",
-      sheetId: s.properties?.sheetId,
-      columnCount: s.properties?.gridProperties?.columnCount || 26
-    }));
-    existingSheetTitles = sheetsList.map((s: any) => s.title);
-  } catch (err: any) {
-    console.log("[Sheets Sync Network Info] Exception thrown during sync metadata fetch:", err?.message || err);
-    return res.status(500).json({ error: "Không thể kết nối máy chủ Google API để xác thực quyền truy cập: " + (err.message || "") });
-  }
-
-  // Determine which reports to sync based on syncType
-  let datesToSync: string[] = [];
+  // Create background job
+  const jobId = "job_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
   const typeOfSync = syncType || (syncAllMonth ? 'month' : 'day');
-  const isOverwrite = overwrite === true || overwrite === "true";
+  
+  const job: SyncJob = {
+    id: jobId,
+    status: 'queued',
+    progress: 'Đang xếp hàng đồng bộ...',
+    percent: 5,
+    timestamp: new Date().toISOString(),
+    syncType: typeOfSync,
+    date: date
+  };
+  activeSyncJobs.set(jobId, job);
 
-  if (typeOfSync === 'day') {
-    if (!date) {
-      return res.status(400).json({ error: "Thiếu ngày cần đồng bộ." });
-    }
-    datesToSync = [date];
-  } else if (typeOfSync === 'week') {
-    if (!date) {
-      return res.status(400).json({ error: "Thiếu ngày để xác định tuần cần đồng bộ." });
-    }
-    const d = new Date(date);
-    const dayOfWeek = d.getDay(); // 0 is Sunday, 1 is Monday ...
-    const distanceToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-    const monday = new Date(d);
-    monday.setDate(d.getDate() + distanceToMonday);
-
-    for (let i = 0; i < 7; i++) {
-      const dayDate = new Date(monday);
-      dayDate.setDate(monday.getDate() + i);
-      const y = dayDate.getFullYear();
-      const m = String(dayDate.getMonth() + 1).padStart(2, '0');
-      const dayNum = String(dayDate.getDate()).padStart(2, '0');
-      datesToSync.push(`${y}-${m}-${dayNum}`);
-    }
-  } else if (typeOfSync === 'month') {
-    const yearNum = parseInt(year, 10);
-    const monthNum = parseInt(month, 10);
-    const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dayStr = String(d).padStart(2, '0');
-      const monthStr = String(monthNum).padStart(2, '0');
-      datesToSync.push(`${yearNum}-${monthStr}-${dayStr}`);
-    }
-  } else if (typeOfSync === 'year') {
-    const yearNum = parseInt(year, 10);
-    for (let m = 1; m <= 12; m++) {
-      const daysInM = new Date(yearNum, m, 0).getDate();
-      for (let d = 1; d <= daysInM; d++) {
-        const dayStr = String(d).padStart(2, '0');
-        const monthStr = String(m).padStart(2, '0');
-        datesToSync.push(`${yearNum}-${monthStr}-${dayStr}`);
-      }
-    }
-  } else if (typeOfSync === 'all') {
-    const allDates = Array.from(new Set(reports.map(r => r.date)));
-    datesToSync = allDates.sort();
-  }
-
-  let reportsToSync: any[] = [];
-  for (const dStr of datesToSync) {
-    const report = reports.find(r => r.date === dStr && (r.status === "approved" || r.status === "submitted"));
-    if (report) {
-      reportsToSync.push(report);
-    } else {
-      if (isOverwrite) {
-        reportsToSync.push({
-          date: dStr,
-          items: [],
-          status: "approved",
-          isMockEmpty: true
-        });
-      }
-    }
-  }
-
-  if (reportsToSync.length === 0) {
-    return res.status(404).json({ error: "Không có dữ liệu báo cáo (đã duyệt hoặc gửi) nào phù hợp để đồng bộ." });
-  }
-
-  // Find unique months across reports to sync
-  const uniqueMonths = Array.from(new Set(reportsToSync.map(r => {
-    const parts = r.date.split("-");
-    const y = parts[0];
-    const m = parseInt(parts[1], 10);
-    return `${y}-${m}`;
-  })));
-
-  const resolvedSheetNamesMap: { [key: string]: string } = {};
-
-  for (const ymKey of uniqueMonths) {
-    const [y, mVal] = ymKey.split("-");
-    const mNum = parseInt(mVal, 10);
-    const sheetNameNormal = `Tháng ${mNum}`;
-    const sheetNamePad = `Tháng ${String(mNum).padStart(2, "0")}`;
-
-    let resolvedSheetName = "";
-    let targetSheetInfo = sheetsList.find((s: any) => s.title === sheetNameNormal || s.title === sheetNamePad);
-
-    if (targetSheetInfo) {
-      resolvedSheetName = targetSheetInfo.title;
-    } else {
-      // Dynamically create the sheet tab name if it doesn't exist
-      try {
-        const createSheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
-        const createResponse = await googleFetch(createSheetUrl, {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${cleanToken}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            requests: [
-              {
-                addSheet: {
-                  properties: {
-                    title: sheetNameNormal,
-                    gridProperties: {
-                      rowCount: 100,
-                      columnCount: 70
-                    }
-                  }
-                }
-              }
-            ]
-          })
-        });
-
-        if (createResponse.ok) {
-          resolvedSheetName = sheetNameNormal;
-          const createResData = await createResponse.json() as any;
-          const addedSheetProperties = createResData.replies?.[0]?.addSheet?.properties;
-          if (addedSheetProperties) {
-            targetSheetInfo = {
-              title: addedSheetProperties.title,
-              sheetId: addedSheetProperties.sheetId,
-              columnCount: addedSheetProperties.gridProperties?.columnCount || 70
-            };
-          }
-        } else {
-          const createErr = await createResponse.json() as any;
-          console.log("[Sheets API Sync Info] Dynamic sheet tab creation response:", JSON.stringify(createErr));
-          resolvedSheetName = sheetNameNormal; // Fallback
-        }
-      } catch (e: any) {
-        console.log("[Sheets API Sync Info] Exception in dynamic sheet tab add:", e?.message || e);
-        resolvedSheetName = sheetNameNormal; // Fallback
-      }
-    }
-
-    // Ensure target sheet has at least 70 columns
-    if (targetSheetInfo && targetSheetInfo.columnCount < 70) {
-      try {
-        console.log(`Expanding columns of Sheet API from ${targetSheetInfo.columnCount} to 70...`);
-        const updateSheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
-        const updateResponse = await googleFetch(updateSheetUrl, {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${cleanToken}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            requests: [
-              {
-                updateSheetProperties: {
-                  properties: {
-                    sheetId: targetSheetInfo.sheetId,
-                    gridProperties: {
-                      rowCount: Math.max(100, targetSheetInfo.rowCount || 0),
-                      columnCount: 70
-                    }
-                  },
-                  fields: "gridProperties.columnCount"
-                }
-              }
-            ]
-          })
-        });
-        if (!updateResponse.ok) {
-          const updateErr = await updateResponse.json() as any;
-          console.log("[Sheets API Sync Info] Dynamic column expansion response:", updateErr);
-        }
-      } catch (e: any) {
-        console.log("[Sheets API Sync Info] Exception in sheet column expansion:", e?.message || e);
-      }
-    }
-
-    resolvedSheetNamesMap[ymKey] = resolvedSheetName || sheetNameNormal;
-  }
-
-  const dataPayload: any[] = [];
-
-  // Construct target range strings for each report in reportsToSync
-  const rangesToGet = reportsToSync.map(rep => {
-    const parts = rep.date.split("-");
-    const repYear = parts[0];
-    const repMonth = parseInt(parts[1], 10);
-    const day = parseInt(parts[2], 10);
-    const ymKey = `${repYear}-${repMonth}`;
-    const sheetName = resolvedSheetNamesMap[ymKey] || `Tháng ${repMonth}`;
-    const colBhLetter = getColLetter(day * 2);
-    const colNdLetter = getColLetter(day * 2 + 1);
-    return `'${sheetName}'!${colBhLetter}7:${colNdLetter}41`;
-  });
-
-  const currentSheetDataMap: { [range: string]: any[][] } = {};
-
-  // Always fetch current values to compare or preserve, but skip for extremely large ranges (Year/All) in overwrite mode to maximize performance
-  const shouldFetchCurrentValues = !isOverwrite || (rangesToGet.length <= 31);
-
-  if (shouldFetchCurrentValues) {
+  // Trigger background execution
+  setImmediate(async () => {
     try {
-      console.log("Fetching current Google Sheets cells to compare/preserve existing non-zero services...");
-      const chunkSize = 40;
-      for (let i = 0; i < rangesToGet.length; i += chunkSize) {
-        const chunk = rangesToGet.slice(i, i + chunkSize);
-        const queryParams = chunk.map(r => `ranges=${encodeURIComponent(r)}`).join("&");
-        const batchGetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${queryParams}`;
-        const getResponse = await googleFetch(batchGetUrl, {
-          headers: {
-            "Authorization": `Bearer ${cleanToken}`
-          }
-        });
-        if (getResponse.ok) {
-          const resData = await getResponse.json() as any;
-          if (resData.valueRanges) {
-            resData.valueRanges.forEach((vr: any, index: number) => {
-              const targetRange = chunk[index];
-              if (targetRange) {
-                currentSheetDataMap[targetRange] = vr.values || [];
-              }
-            });
-          }
-        } else {
-          console.log("[Sheets API Sync Info] Google Sheets batchGet response:", getResponse.status, await getResponse.text());
+      job.status = 'processing';
+      job.progress = 'Đang xác thực tài khoản Google & kiểm tra quyền truy cập...';
+      job.percent = 10;
+      activeSyncJobs.set(jobId, { ...job });
+
+      // 1. Fetch spreadsheet metadata to check access token AND verify sheet existence
+      const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`;
+      let existingSheetTitles: string[] = [];
+      let sheetsList: any[] = [];
+      
+      const metaResponse = await googleFetch(metaUrl, {
+        headers: {
+          "Authorization": `Bearer ${cleanToken}`
         }
-      }
-    } catch (err) {
-      console.log("[Sheets API Sync Info] Exception during Google Sheets batchGet:", err);
-    }
-  }
+      });
 
-  // To collect details for single-day sync
-  let singleDayLogs: any[] = [];
-
-  // Synchronize each report's columns
-  for (let repIndex = 0; repIndex < reportsToSync.length; repIndex++) {
-    const rep = reportsToSync[repIndex];
-    const range = rangesToGet[repIndex];
-
-    const parts = rep.date.split("-");
-    if (parts.length < 3) continue;
-    const repYear = parts[0];
-    const repMonth = parseInt(parts[1], 10);
-    const day = parseInt(parts[2], 10);
-    if (isNaN(day) || day < 1 || day > 31) continue;
-
-    const ymKey = `${repYear}-${repMonth}`;
-    const sheetName = resolvedSheetNamesMap[ymKey] || `Tháng ${repMonth}`;
-
-    const colBhLetter = getColLetter(day * 2);
-    const colNdLetter = getColLetter(day * 2 + 1);
-
-    const currentValues = currentSheetDataMap[range] || [];
-
-    const mergedValues: { [id: string]: { bh: number; nd: number; status: string; appBh: number; appNd: number; sheetBh: number; sheetNd: number } } = {};
-
-    rowMetadata.forEach((meta, idx) => {
-      if (!meta.id) return; // Skip sum/grand_total rows for metadata loop
-
-      const appItem = rep.items.find((it: any) => it.id === meta.id);
-      const appBh = appItem ? Number(appItem.bh || 0) : 0;
-      const appNd = appItem ? Number(appItem.nd || 0) : 0;
-      const appItemName = appItem?.name || meta.id;
-
-      // Extract existing sheet data
-      const sheetBhVal = currentValues[idx]?.[0];
-      const sheetNdVal = currentValues[idx]?.[1];
-      const sheetBh = (sheetBhVal !== undefined && sheetBhVal !== null && sheetBhVal !== "") ? Number(sheetBhVal) : 0;
-      const sheetNd = (sheetNdVal !== undefined && sheetNdVal !== null && sheetNdVal !== "") ? Number(sheetNdVal) : 0;
-
-      const hasSheetData = (sheetBh !== 0 || sheetNd !== 0);
-
-      let resolvedBh = 0;
-      let resolvedNd = 0;
-      let statusText = 'trong'; // default
-
-      if (isOverwrite) {
-        resolvedBh = appBh;
-        resolvedNd = appNd;
-        if (hasSheetData) {
-          statusText = 'ghi_de'; // Overwrote existing sheet data
-        } else if (appBh !== 0 || appNd !== 0) {
-          statusText = 'dong_bo_moi'; // Sync new data
-        } else {
-          statusText = 'trong';
+      if (!metaResponse.ok) {
+        let metaErrData: any = {};
+        try {
+          metaErrData = await metaResponse.json();
+        } catch (e) {
+          metaErrData = { error: { message: `HTTP status text: ${metaResponse.statusText}` } };
         }
-      } else {
-        if (hasSheetData) {
-          // Keep Sheet's existing data!
-          resolvedBh = sheetBh;
-          resolvedNd = sheetNd;
-          statusText = 'giu_nguyen'; // Preserved existing sheet data
+        console.log("[Sheets API Sync Info] Metadata details fetched or failed:", JSON.stringify(metaErrData));
+        const status = metaResponse.status;
+        
+        let customErr = "";
+        if (status === 401) {
+          customErr = "Mã kết nối Google Access Token đã hết hạn hoặc không hợp lệ (Lỗi 401).\n\nGiải pháp xử lý nhanh:\n1. Cuộn xuống và mở rộng mục 'Cài đặt liên kết (Google Sheets API)' màu đỏ phía dưới.\n2. Thực hiện lấy lại mã 'Access Token' mới qua OAuth Playground (Cách 1) hoặc click nút 'Kết nối Google Account' (Cách 2) để tiếp tục đồng bộ!";
+        } else if (status === 403) {
+          customErr = "Tài khoản Google liên kết không có quyền chỉnh sửa tài liệu Google Sheets này (Lỗi 403). Bạn cần:\n1. Kiểm tra xem đã đăng nhập đúng Google Account có quyền 'Chỉnh sửa' (Editor) hay chưa.\n2. Nếu đang dùng tài liệu mẫu của người khác, hãy chọn Tệp -> Tạo bản sao (File -> Make a copy) trên trang Google Sheets đó để tạo ra tài liệu cá nhân của riêng bạn, sau đó dán link tài liệu mới của bạn vào đây.";
+        } else if (status === 404) {
+          customErr = "Không tìm thấy tài liệu Google Sheets này (Lỗi 404). Vui lòng kiểm tra lại chính xác đường dẫn Google Sheets của bạn.";
         } else {
-          // Copy from app
-          resolvedBh = appBh;
-          resolvedNd = appNd;
-          if (appBh !== 0 || appNd !== 0) {
-            statusText = 'dong_bo_moi';
-          } else {
-            statusText = 'trong';
-          }
+          customErr = `Không thể kết nối đến Google Sheets: ${metaErrData.error?.message || "Lỗi xác thực hoặc kết nối với Google API."}`;
         }
+        throw new Error(customErr);
       }
 
-      mergedValues[meta.id] = {
-        bh: resolvedBh,
-        nd: resolvedNd,
-        status: statusText,
-        appBh,
-        appNd,
-        sheetBh,
-        sheetNd
-      };
+      let metaData: any = {};
+      try {
+        metaData = await metaResponse.json();
+      } catch (e) {
+        throw new Error("Phản hồi từ Google API không đúng định dạng JSON.");
+      }
+      
+      sheetsList = (metaData.sheets || []).map((s: any) => ({
+        title: s.properties?.title || "",
+        sheetId: s.properties?.sheetId,
+        columnCount: s.properties?.gridProperties?.columnCount || 26
+      }));
+      existingSheetTitles = sheetsList.map((s: any) => s.title);
+
+      job.progress = "Đang tổng hợp danh sách ngày cần đồng bộ...";
+      job.percent = 20;
+      activeSyncJobs.set(jobId, { ...job });
+
+      // Determine which reports to sync based on syncType
+      let datesToSync: string[] = [];
+      const isOverwrite = overwrite === true || overwrite === "true";
 
       if (typeOfSync === 'day') {
-        singleDayLogs.push({
-          id: meta.id,
-          name: appItemName,
-          status: statusText,
-          appBh,
-          appNd,
-          sheetBh,
-          sheetNd,
-          resolvedBh,
-          resolvedNd
+        if (!date) {
+          throw new Error("Thiếu ngày cần đồng bộ.");
+        }
+        datesToSync = [date];
+      } else if (typeOfSync === 'week') {
+        if (!date) {
+          throw new Error("Thiếu ngày để xác định tuần cần đồng bộ.");
+        }
+        const d = new Date(date);
+        const dayOfWeek = d.getDay(); // 0 is Sunday, 1 is Monday ...
+        const distanceToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+        const monday = new Date(d);
+        monday.setDate(d.getDate() + distanceToMonday);
+
+        for (let i = 0; i < 7; i++) {
+          const dayDate = new Date(monday);
+          dayDate.setDate(monday.getDate() + i);
+          const y = dayDate.getFullYear();
+          const m = String(dayDate.getMonth() + 1).padStart(2, '0');
+          const dayNum = String(dayDate.getDate()).padStart(2, '0');
+          datesToSync.push(`${y}-${m}-${dayNum}`);
+        }
+      } else if (typeOfSync === 'month') {
+        const yearNum = parseInt(year, 10);
+        const monthNum = parseInt(month, 10);
+        const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dayStr = String(d).padStart(2, '0');
+          const monthStr = String(monthNum).padStart(2, '0');
+          datesToSync.push(`${yearNum}-${monthStr}-${dayStr}`);
+        }
+      } else if (typeOfSync === 'year') {
+        const yearNum = parseInt(year, 10);
+        for (let m = 1; m <= 12; m++) {
+          const daysInM = new Date(yearNum, m, 0).getDate();
+          for (let d = 1; d <= daysInM; d++) {
+            const dayStr = String(d).padStart(2, '0');
+            const monthStr = String(m).padStart(2, '0');
+            datesToSync.push(`${yearNum}-${monthStr}-${dayStr}`);
+          }
+        }
+      } else if (typeOfSync === 'all') {
+        const allDates = Array.from(new Set(reports.map(r => r.date)));
+        datesToSync = allDates.sort();
+      }
+
+      let reportsToSync: any[] = [];
+      for (const dStr of datesToSync) {
+        const report = reports.find(r => r.date === dStr && (r.status === "approved" || r.status === "submitted"));
+        if (report) {
+          reportsToSync.push(report);
+        } else {
+          if (isOverwrite) {
+            reportsToSync.push({
+              date: dStr,
+              items: [],
+              status: "approved",
+              isMockEmpty: true
+            });
+          }
+        }
+      }
+
+      if (reportsToSync.length === 0) {
+        throw new Error("Không có dữ liệu báo cáo (đã duyệt hoặc gửi) nào phù hợp để đồng bộ.");
+      }
+
+      job.progress = `Đang xử lý trang bảng tính cho ${reportsToSync.length} ngày...`;
+      job.percent = 30;
+      activeSyncJobs.set(jobId, { ...job });
+
+      // Find unique months across reports to sync
+      const uniqueMonths = Array.from(new Set(reportsToSync.map(r => {
+        const parts = r.date.split("-");
+        const y = parts[0];
+        const m = parseInt(parts[1], 10);
+        return `${y}-${m}`;
+      })));
+
+      const resolvedSheetNamesMap: { [key: string]: string } = {};
+
+      for (const ymKey of uniqueMonths) {
+        const [y, mVal] = ymKey.split("-");
+        const mNum = parseInt(mVal, 10);
+        const sheetNameNormal = `Tháng ${mNum}`;
+        const sheetNamePad = `Tháng ${String(mNum).padStart(2, "0")}`;
+
+        let resolvedSheetName = "";
+        let targetSheetInfo = sheetsList.find((s: any) => s.title === sheetNameNormal || s.title === sheetNamePad);
+
+        if (targetSheetInfo) {
+          resolvedSheetName = targetSheetInfo.title;
+        } else {
+          // Dynamically create the sheet tab name if it doesn't exist
+          try {
+            const createSheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
+            const createResponse = await googleFetch(createSheetUrl, {
+              method: "POST",
+              headers: {
+                "Authorization": `Bearer ${cleanToken}`,
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({
+                requests: [
+                  {
+                    addSheet: {
+                      properties: {
+                        title: sheetNameNormal,
+                        gridProperties: {
+                          rowCount: 100,
+                          columnCount: 70
+                        }
+                      }
+                    }
+                  }
+                ]
+              })
+            });
+
+            if (createResponse.ok) {
+              resolvedSheetName = sheetNameNormal;
+              const createResData = await createResponse.json() as any;
+              const addedSheetProperties = createResData.replies?.[0]?.addSheet?.properties;
+              if (addedSheetProperties) {
+                targetSheetInfo = {
+                  title: addedSheetProperties.title,
+                  sheetId: addedSheetProperties.sheetId,
+                  columnCount: addedSheetProperties.gridProperties?.columnCount || 70
+                };
+              }
+            } else {
+              resolvedSheetName = sheetNameNormal; // Fallback
+            }
+          } catch (e: any) {
+            resolvedSheetName = sheetNameNormal; // Fallback
+          }
+        }
+
+        // Ensure target sheet has at least 70 columns
+        if (targetSheetInfo && targetSheetInfo.columnCount < 70) {
+          try {
+            const updateSheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
+            await googleFetch(updateSheetUrl, {
+              method: "POST",
+              headers: {
+                "Authorization": `Bearer ${cleanToken}`,
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({
+                requests: [
+                  {
+                    updateSheetProperties: {
+                      properties: {
+                        sheetId: targetSheetInfo.sheetId,
+                        gridProperties: {
+                          rowCount: Math.max(100, targetSheetInfo.rowCount || 0),
+                          columnCount: 70
+                        }
+                      },
+                      fields: "gridProperties.columnCount"
+                    }
+                  }
+                ]
+              })
+            });
+          } catch (e: any) {
+            console.log("[Sheets API Sync Info] Exception in sheet column expansion:", e?.message || e);
+          }
+        }
+
+        resolvedSheetNamesMap[ymKey] = resolvedSheetName || sheetNameNormal;
+      }
+
+      const dataPayload: any[] = [];
+
+      // Construct target range strings for each report in reportsToSync
+      const rangesToGet = reportsToSync.map(rep => {
+        const parts = rep.date.split("-");
+        const repYear = parts[0];
+        const repMonth = parseInt(parts[1], 10);
+        const day = parseInt(parts[2], 10);
+        const ymKey = `${repYear}-${repMonth}`;
+        const sheetName = resolvedSheetNamesMap[ymKey] || `Tháng ${repMonth}`;
+        const colBhLetter = getColLetter(day * 2);
+        const colNdLetter = getColLetter(day * 2 + 1);
+        return `'${sheetName}'!${colBhLetter}7:${colNdLetter}41`;
+      });
+
+      const currentSheetDataMap: { [range: string]: any[][] } = {};
+
+      // Always fetch current values to compare or preserve, but skip for extremely large ranges (Year/All) in overwrite mode to maximize performance
+      const shouldFetchCurrentValues = !isOverwrite || (rangesToGet.length <= 31);
+
+      if (shouldFetchCurrentValues) {
+        job.progress = "Đang tải dữ liệu hiện tại từ Google Sheets để so sánh...";
+        job.percent = 45;
+        activeSyncJobs.set(jobId, { ...job });
+
+        try {
+          const chunkSize = 40;
+          for (let i = 0; i < rangesToGet.length; i += chunkSize) {
+            const chunk = rangesToGet.slice(i, i + chunkSize);
+            const queryParams = chunk.map(r => `ranges=${encodeURIComponent(r)}`).join("&");
+            const batchGetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${queryParams}`;
+            const getResponse = await googleFetch(batchGetUrl, {
+              headers: {
+                "Authorization": `Bearer ${cleanToken}`
+              }
+            });
+            if (getResponse.ok) {
+              const resData = await getResponse.json() as any;
+              if (resData.valueRanges) {
+                resData.valueRanges.forEach((vr: any, index: number) => {
+                  const targetRange = chunk[index];
+                  if (targetRange) {
+                    currentSheetDataMap[targetRange] = vr.values || [];
+                  }
+                });
+              }
+            }
+          }
+        } catch (err) {
+          console.log("[Sheets API Sync Info] Exception during Google Sheets batchGet:", err);
+        }
+      }
+
+      // To collect details for single-day sync
+      let singleDayLogs: any[] = [];
+
+      // Synchronize each report's columns
+      for (let repIndex = 0; repIndex < reportsToSync.length; repIndex++) {
+        const rep = reportsToSync[repIndex];
+        const range = rangesToGet[repIndex];
+
+        // Detailed Progress Updates inside processing
+        job.progress = `Đang xử lý ngày ${rep.date} (${repIndex + 1}/${reportsToSync.length})...`;
+        job.percent = 50 + Math.floor((repIndex / reportsToSync.length) * 30);
+        activeSyncJobs.set(jobId, { ...job });
+
+        const parts = rep.date.split("-");
+        if (parts.length < 3) continue;
+        const repYear = parts[0];
+        const repMonth = parseInt(parts[1], 10);
+        const day = parseInt(parts[2], 10);
+        if (isNaN(day) || day < 1 || day > 31) continue;
+
+        const ymKey = `${repYear}-${repMonth}`;
+        const sheetName = resolvedSheetNamesMap[ymKey] || `Tháng ${repMonth}`;
+
+        const colBhLetter = getColLetter(day * 2);
+        const colNdLetter = getColLetter(day * 2 + 1);
+
+        const currentValues = currentSheetDataMap[range] || [];
+
+        const mergedValues: { [id: string]: { bh: number; nd: number; status: string; appBh: number; appNd: number; sheetBh: number; sheetNd: number } } = {};
+
+        rowMetadata.forEach((meta, idx) => {
+          if (!meta.id) return; // Skip sum/grand_total rows for metadata loop
+
+          const appItem = rep.items.find((it: any) => it.id === meta.id);
+          const appBh = appItem ? Number(appItem.bh || 0) : 0;
+          const appNd = appItem ? Number(appItem.nd || 0) : 0;
+          const appItemName = appItem?.name || meta.id;
+
+          // Extract existing sheet data
+          const sheetBhVal = currentValues[idx]?.[0];
+          const sheetNdVal = currentValues[idx]?.[1];
+          const sheetBh = (sheetBhVal !== undefined && sheetBhVal !== null && sheetBhVal !== "") ? Number(sheetBhVal) : 0;
+          const sheetNd = (sheetNdVal !== undefined && sheetNdVal !== null && sheetNdVal !== "") ? Number(sheetNdVal) : 0;
+
+          const hasSheetData = (sheetBh !== 0 || sheetNd !== 0);
+
+          let resolvedBh = 0;
+          let resolvedNd = 0;
+          let statusText = 'trong'; // default
+
+          if (isOverwrite) {
+            resolvedBh = appBh;
+            resolvedNd = appNd;
+            if (hasSheetData) {
+              statusText = 'ghi_de'; // Overwrote existing sheet data
+            } else if (appBh !== 0 || appNd !== 0) {
+              statusText = 'dong_bo_moi'; // Sync new data
+            } else {
+              statusText = 'trong';
+            }
+          } else {
+            if (hasSheetData) {
+              // Keep Sheet's existing data!
+              resolvedBh = sheetBh;
+              resolvedNd = sheetNd;
+              statusText = 'giu_nguyen'; // Preserved existing sheet data
+            } else {
+              // Copy from app
+              resolvedBh = appBh;
+              resolvedNd = appNd;
+              if (appBh !== 0 || appNd !== 0) {
+                statusText = 'dong_bo_moi';
+              } else {
+                statusText = 'trong';
+              }
+            }
+          }
+
+          mergedValues[meta.id] = {
+            bh: resolvedBh,
+            nd: resolvedNd,
+            status: statusText,
+            appBh,
+            appNd,
+            sheetBh,
+            sheetNd
+          };
+
+          if (typeOfSync === 'day') {
+            singleDayLogs.push({
+              id: meta.id,
+              name: appItemName,
+              status: statusText,
+              appBh,
+              appNd,
+              sheetBh,
+              sheetNd,
+              resolvedBh,
+              resolvedNd
+            });
+          }
+        });
+
+        // Compute SUM and Total values based on merged values
+        const sieuAmVals: { bh: number; nd: number }[] = [];
+        const noiSoiVals: { bh: number; nd: number }[] = [];
+        const xQuangVals: { bh: number; nd: number }[] = [];
+        const dienTimVals: { bh: number; nd: number }[] = [];
+        const xetNghiemVals: { bh: number; nd: number }[] = [];
+
+        rowMetadata.forEach(meta => {
+          if (!meta.id) return;
+          const val = mergedValues[meta.id];
+          if (!val) return;
+          if (meta.group === "sieuAm") sieuAmVals.push(val);
+          else if (meta.group === "noiSoi") noiSoiVals.push(val);
+          else if (meta.group === "xQuang") xQuangVals.push(val);
+          else if (meta.group === "dienTim") dienTimVals.push(val);
+          else if (meta.group === "xetNghiem") xetNghiemVals.push(val);
+        });
+
+        const sumSA_bh = sieuAmVals.reduce((acc, v) => acc + v.bh, 0);
+        const sumSA_nd = sieuAmVals.reduce((acc, v) => acc + v.nd, 0);
+
+        const sumNS_bh = noiSoiVals.reduce((acc, v) => acc + v.bh, 0);
+        const sumNS_nd = noiSoiVals.reduce((acc, v) => acc + v.nd, 0);
+
+        const sumXQ_bh = xQuangVals.reduce((acc, v) => acc + v.bh, 0);
+        const sumXQ_nd = xQuangVals.reduce((acc, v) => acc + v.nd, 0);
+
+        const sumDT_bh = dienTimVals.reduce((acc, v) => acc + v.bh, 0);
+        const sumDT_nd = dienTimVals.reduce((acc, v) => acc + v.nd, 0);
+
+        const sumXN_bh = xetNghiemVals.reduce((acc, v) => acc + v.bh, 0);
+        const sumXN_nd = xetNghiemVals.reduce((acc, v) => acc + v.nd, 0);
+
+        const total_bh = sumSA_bh + sumNS_bh + sumXQ_bh + sumDT_bh + sumXN_bh;
+        const total_nd = sumSA_nd + sumNS_nd + sumXQ_nd + sumDT_nd + sumXN_nd;
+
+        // Build the 35 rows of values
+        const sheetRows: any[][] = [];
+
+        // Row 7 to 12
+        sheetRows.push([formatCellVal(mergedValues['sieuAm_tim']?.bh), formatCellVal(mergedValues['sieuAm_tim']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['sieuAm_mach']?.bh), formatCellVal(mergedValues['sieuAm_mach']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['sieuAm_thai4d']?.bh), formatCellVal(mergedValues['sieuAm_thai4d']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['sieuAm_tongquat']?.bh), formatCellVal(mergedValues['sieuAm_tongquat']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['sieuAm_danHoi']?.bh), formatCellVal(mergedValues['sieuAm_danHoi']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['sieuAm_canThiep']?.bh), formatCellVal(mergedValues['sieuAm_canThiep']?.nd)]);
+
+        // Row 13 - Siêu âm SUM
+        sheetRows.push([formatCellVal(sumSA_bh), formatCellVal(sumSA_nd)]);
+
+        // Row 14 to 22
+        sheetRows.push([formatCellVal(mergedValues['noiSoi_daDay']?.bh), formatCellVal(mergedValues['noiSoi_daDay']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['noiSoi_daiTrucTrang']?.bh), formatCellVal(mergedValues['noiSoi_daiTrucTrang']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['noiSoi_trucTrang']?.bh), formatCellVal(mergedValues['noiSoi_trucTrang']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['noiSoi_sigma']?.bh), formatCellVal(mergedValues['noiSoi_sigma']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['noiSoi_thutThao']?.bh), formatCellVal(mergedValues['noiSoi_thutThao']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['noiSoi_catPolyp']?.bh), formatCellVal(mergedValues['noiSoi_catPolyp']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['noiSoi_clotest']?.bh), formatCellVal(mergedValues['noiSoi_clotest']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['noiSoi_gayMeDaDayDaiTrang']?.bh), formatCellVal(mergedValues['noiSoi_gayMeDaDayDaiTrang']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['noiSoi_gayMeDon']?.bh), formatCellVal(mergedValues['noiSoi_gayMeDon']?.nd)]);
+
+        // Row 23 - Nội soi SUM
+        sheetRows.push([formatCellVal(sumNS_bh), formatCellVal(sumNS_nd)]);
+
+        // Row 24 to 26
+        sheetRows.push([formatCellVal(mergedValues['xQuang_thuong']?.bh), formatCellVal(mergedValues['xQuang_thuong']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['xQuang_dacBiet']?.bh), formatCellVal(mergedValues['xQuang_dacBiet']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['xQuang_clvt']?.bh), formatCellVal(mergedValues['xQuang_clvt']?.nd)]);
+
+        // Row 27 - X-quang SUM
+        sheetRows.push([formatCellVal(sumXQ_bh), formatCellVal(sumXQ_nd)]);
+
+        // Row 28 to 29
+        sheetRows.push([formatCellVal(mergedValues['dienTim_thuong']?.bh), formatCellVal(mergedValues['dienTim_thuong']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['dienTim_luuHuyetNao']?.bh), formatCellVal(mergedValues['dienTim_luuHuyetNao']?.nd)]);
+
+        // Row 30 to 39
+        sheetRows.push([formatCellVal(mergedValues['xetNghiem_sinhHoa']?.bh), formatCellVal(mergedValues['xetNghiem_sinhHoa']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['xetNghiem_huyetHoc']?.bh), formatCellVal(mergedValues['xetNghiem_huyetHoc']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['xetNghiem_nuocTieu']?.bh), formatCellVal(mergedValues['xetNghiem_nuocTieu']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['xetNghiem_viSinh']?.bh), formatCellVal(mergedValues['xetNghiem_viSinh']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['xetNghiem_mienDich']?.bh), formatCellVal(mergedValues['xetNghiem_mienDich']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['xetNghiem_melatec']?.bh), formatCellVal(mergedValues['xetNghiem_melatec']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['xetNghiem_hopeHpv']?.bh), formatCellVal(mergedValues['xetNghiem_hopeHpv']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['xetNghiem_hopePap']?.bh), formatCellVal(mergedValues['xetNghiem_hopePap']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['xetNghiem_teBao']?.bh), formatCellVal(mergedValues['xetNghiem_teBao']?.nd)]);
+        sheetRows.push([formatCellVal(mergedValues['xetNghiem_thinPrep']?.bh), formatCellVal(mergedValues['xetNghiem_thinPrep']?.nd)]);
+
+        // Row 40 - Xét nghiệm SUM
+        sheetRows.push([formatCellVal(sumXN_bh), formatCellVal(sumXN_nd)]);
+
+        // Row 41 - GRAND TOTAL
+        sheetRows.push([formatCellVal(total_bh), formatCellVal(total_nd)]);
+
+        dataPayload.push({
+          range,
+          values: sheetRows
         });
       }
-    });
 
-    // Compute SUM and Total values based on merged values
-    const sieuAmVals: { bh: number; nd: number }[] = [];
-    const noiSoiVals: { bh: number; nd: number }[] = [];
-    const xQuangVals: { bh: number; nd: number }[] = [];
-    const dienTimVals: { bh: number; nd: number }[] = [];
-    const xetNghiemVals: { bh: number; nd: number }[] = [];
+      // Build detailed statistics for multi-day
+      let syncedDays: string[] = [];
+      let unsyncedDays: { date: string; reason: string }[] = [];
+      let largeSyncSummary: any = null;
 
-    rowMetadata.forEach(meta => {
-      if (!meta.id) return;
-      const val = mergedValues[meta.id];
-      if (!val) return;
-      if (meta.group === "sieuAm") sieuAmVals.push(val);
-      else if (meta.group === "noiSoi") noiSoiVals.push(val);
-      else if (meta.group === "xQuang") xQuangVals.push(val);
-      else if (meta.group === "dienTim") dienTimVals.push(val);
-      else if (meta.group === "xetNghiem") xetNghiemVals.push(val);
-    });
+      if (typeOfSync === 'week') {
+        const d = new Date(date);
+        const dayOfWeek = d.getDay();
+        const distanceToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+        const monday = new Date(d);
+        monday.setDate(d.getDate() + distanceToMonday);
 
-    const sumSA_bh = sieuAmVals.reduce((acc, v) => acc + v.bh, 0);
-    const sumSA_nd = sieuAmVals.reduce((acc, v) => acc + v.nd, 0);
+        const weekDates: string[] = [];
+        for (let i = 0; i < 7; i++) {
+          const dayDate = new Date(monday);
+          dayDate.setDate(monday.getDate() + i);
+          const y = dayDate.getFullYear();
+          const m = String(dayDate.getMonth() + 1).padStart(2, '0');
+          const dayNum = String(dayDate.getDate()).padStart(2, '0');
+          weekDates.push(`${y}-${m}-${dayNum}`);
+        }
 
-    const sumNS_bh = noiSoiVals.reduce((acc, v) => acc + v.bh, 0);
-    const sumNS_nd = noiSoiVals.reduce((acc, v) => acc + v.nd, 0);
+        weekDates.forEach(dStr => {
+          const rep = reportsToSync.find(r => r.date === dStr);
+          if (rep) {
+            syncedDays.push(dStr);
+          } else {
+            const anyRep = reports.find(r => r.date === dStr);
+            const reason = anyRep ? "Báo cáo chưa được duyệt" : "Không có dữ liệu báo cáo";
+            unsyncedDays.push({ date: dStr, reason });
+          }
+        });
+      } else if (typeOfSync === 'month') {
+        const yearNum = parseInt(year, 10);
+        const monthNum = parseInt(month, 10);
+        const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
+        const monthDates: string[] = [];
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dayStr = String(d).padStart(2, '0');
+          const monthStr = String(monthNum).padStart(2, '0');
+          monthDates.push(`${yearNum}-${monthStr}-${dayStr}`);
+        }
 
-    const sumXQ_bh = xQuangVals.reduce((acc, v) => acc + v.bh, 0);
-    const sumXQ_nd = xQuangVals.reduce((acc, v) => acc + v.nd, 0);
+        monthDates.forEach(dStr => {
+          const rep = reportsToSync.find(r => r.date === dStr);
+          if (rep) {
+            syncedDays.push(dStr);
+          } else {
+            const anyRep = reports.find(r => r.date === dStr);
+            const reason = anyRep ? "Báo cáo chưa được duyệt" : "Không có dữ liệu báo cáo";
+            unsyncedDays.push({ date: dStr, reason });
+          }
+        });
+      } else if (typeOfSync === 'year') {
+        const yearNum = parseInt(year, 10);
+        const isLeap = (yearNum % 4 === 0 && yearNum % 100 !== 0) || (yearNum % 400 === 0);
+        const totalDaysInYear = isLeap ? 366 : 365;
 
-    const sumDT_bh = dienTimVals.reduce((acc, v) => acc + v.bh, 0);
-    const sumDT_nd = dienTimVals.reduce((acc, v) => acc + v.nd, 0);
+        const yearPrefix = `${year}-`;
+        const yearReports = reports.filter(r => r.date.startsWith(yearPrefix));
+        const draftCount = yearReports.filter(r => r.status === 'draft').length;
+        const missingCount = totalDaysInYear - yearReports.length;
 
-    const sumXN_bh = xetNghiemVals.reduce((acc, v) => acc + v.bh, 0);
-    const sumXN_nd = xetNghiemVals.reduce((acc, v) => acc + v.nd, 0);
-
-    const total_bh = sumSA_bh + sumNS_bh + sumXQ_bh + sumDT_bh + sumXN_bh;
-    const total_nd = sumSA_nd + sumNS_nd + sumXQ_nd + sumDT_nd + sumXN_nd;
-
-    // Build the 35 rows of values
-    const sheetRows: any[][] = [];
-
-    // Row 7 to 12
-    sheetRows.push([formatCellVal(mergedValues['sieuAm_tim']?.bh), formatCellVal(mergedValues['sieuAm_tim']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['sieuAm_mach']?.bh), formatCellVal(mergedValues['sieuAm_mach']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['sieuAm_thai4d']?.bh), formatCellVal(mergedValues['sieuAm_thai4d']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['sieuAm_tongquat']?.bh), formatCellVal(mergedValues['sieuAm_tongquat']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['sieuAm_danHoi']?.bh), formatCellVal(mergedValues['sieuAm_danHoi']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['sieuAm_canThiep']?.bh), formatCellVal(mergedValues['sieuAm_canThiep']?.nd)]);
-
-    // Row 13 - Siêu âm SUM
-    sheetRows.push([formatCellVal(sumSA_bh), formatCellVal(sumSA_nd)]);
-
-    // Row 14 to 22
-    sheetRows.push([formatCellVal(mergedValues['noiSoi_daDay']?.bh), formatCellVal(mergedValues['noiSoi_daDay']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['noiSoi_daiTrucTrang']?.bh), formatCellVal(mergedValues['noiSoi_daiTrucTrang']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['noiSoi_trucTrang']?.bh), formatCellVal(mergedValues['noiSoi_trucTrang']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['noiSoi_sigma']?.bh), formatCellVal(mergedValues['noiSoi_sigma']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['noiSoi_thutThao']?.bh), formatCellVal(mergedValues['noiSoi_thutThao']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['noiSoi_catPolyp']?.bh), formatCellVal(mergedValues['noiSoi_catPolyp']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['noiSoi_clotest']?.bh), formatCellVal(mergedValues['noiSoi_clotest']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['noiSoi_gayMeDaDayDaiTrang']?.bh), formatCellVal(mergedValues['noiSoi_gayMeDaDayDaiTrang']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['noiSoi_gayMeDon']?.bh), formatCellVal(mergedValues['noiSoi_gayMeDon']?.nd)]);
-
-    // Row 23 - Nội soi SUM
-    sheetRows.push([formatCellVal(sumNS_bh), formatCellVal(sumNS_nd)]);
-
-    // Row 24 to 26
-    sheetRows.push([formatCellVal(mergedValues['xQuang_thuong']?.bh), formatCellVal(mergedValues['xQuang_thuong']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['xQuang_dacBiet']?.bh), formatCellVal(mergedValues['xQuang_dacBiet']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['xQuang_clvt']?.bh), formatCellVal(mergedValues['xQuang_clvt']?.nd)]);
-
-    // Row 27 - X-quang SUM
-    sheetRows.push([formatCellVal(sumXQ_bh), formatCellVal(sumXQ_nd)]);
-
-    // Row 28 to 29
-    sheetRows.push([formatCellVal(mergedValues['dienTim_thuong']?.bh), formatCellVal(mergedValues['dienTim_thuong']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['dienTim_luuHuyetNao']?.bh), formatCellVal(mergedValues['dienTim_luuHuyetNao']?.nd)]);
-
-    // Row 30 to 39
-    sheetRows.push([formatCellVal(mergedValues['xetNghiem_sinhHoa']?.bh), formatCellVal(mergedValues['xetNghiem_sinhHoa']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['xetNghiem_huyetHoc']?.bh), formatCellVal(mergedValues['xetNghiem_huyetHoc']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['xetNghiem_nuocTieu']?.bh), formatCellVal(mergedValues['xetNghiem_nuocTieu']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['xetNghiem_viSinh']?.bh), formatCellVal(mergedValues['xetNghiem_viSinh']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['xetNghiem_mienDich']?.bh), formatCellVal(mergedValues['xetNghiem_mienDich']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['xetNghiem_melatec']?.bh), formatCellVal(mergedValues['xetNghiem_melatec']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['xetNghiem_hopeHpv']?.bh), formatCellVal(mergedValues['xetNghiem_hopeHpv']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['xetNghiem_hopePap']?.bh), formatCellVal(mergedValues['xetNghiem_hopePap']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['xetNghiem_teBao']?.bh), formatCellVal(mergedValues['xetNghiem_teBao']?.nd)]);
-    sheetRows.push([formatCellVal(mergedValues['xetNghiem_thinPrep']?.bh), formatCellVal(mergedValues['xetNghiem_thinPrep']?.nd)]);
-
-    // Row 40 - Xét nghiệm SUM
-    sheetRows.push([formatCellVal(sumXN_bh), formatCellVal(sumXN_nd)]);
-
-    // Row 41 - GRAND TOTAL
-    sheetRows.push([formatCellVal(total_bh), formatCellVal(total_nd)]);
-
-    dataPayload.push({
-      range,
-      values: sheetRows
-    });
-  }
-
-  // Build detailed statistics for multi-day
-  let syncedDays: string[] = [];
-  let unsyncedDays: { date: string; reason: string }[] = [];
-  let largeSyncSummary: any = null;
-
-  if (typeOfSync === 'week') {
-    const d = new Date(date);
-    const dayOfWeek = d.getDay();
-    const distanceToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-    const monday = new Date(d);
-    monday.setDate(d.getDate() + distanceToMonday);
-
-    const weekDates: string[] = [];
-    for (let i = 0; i < 7; i++) {
-      const dayDate = new Date(monday);
-      dayDate.setDate(monday.getDate() + i);
-      const y = dayDate.getFullYear();
-      const m = String(dayDate.getMonth() + 1).padStart(2, '0');
-      const dayNum = String(dayDate.getDate()).padStart(2, '0');
-      weekDates.push(`${y}-${m}-${dayNum}`);
-    }
-
-    weekDates.forEach(dStr => {
-      const rep = reportsToSync.find(r => r.date === dStr);
-      if (rep) {
-        syncedDays.push(dStr);
-      } else {
-        const anyRep = reports.find(r => r.date === dStr);
-        const reason = anyRep ? "Báo cáo chưa được duyệt" : "Không có dữ liệu báo cáo";
-        unsyncedDays.push({ date: dStr, reason });
+        largeSyncSummary = {
+          syncedCount: reportsToSync.length,
+          unsyncedCount: totalDaysInYear - reportsToSync.length,
+          reasons: [
+            { reason: "Bản nháp (chưa được duyệt)", count: draftCount },
+            { reason: "Không có dữ liệu báo cáo", count: missingCount }
+          ]
+        };
+      } else if (typeOfSync === 'all') {
+        const draftCount = reports.filter(r => r.status === 'draft').length;
+        largeSyncSummary = {
+          syncedCount: reportsToSync.length,
+          unsyncedCount: draftCount,
+          reasons: [
+            { reason: "Bản nháp (chưa được duyệt)", count: draftCount }
+          ]
+        };
       }
-    });
-  } else if (typeOfSync === 'month') {
-    const yearNum = parseInt(year, 10);
-    const monthNum = parseInt(month, 10);
-    const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
-    const monthDates: string[] = [];
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dayStr = String(d).padStart(2, '0');
-      const monthStr = String(monthNum).padStart(2, '0');
-      monthDates.push(`${yearNum}-${monthStr}-${dayStr}`);
-    }
 
-    monthDates.forEach(dStr => {
-      const rep = reportsToSync.find(r => r.date === dStr);
-      if (rep) {
-        syncedDays.push(dStr);
-      } else {
-        const anyRep = reports.find(r => r.date === dStr);
-        const reason = anyRep ? "Báo cáo chưa được duyệt" : "Không có dữ liệu báo cáo";
-        unsyncedDays.push({ date: dStr, reason });
-      }
-    });
-  } else if (typeOfSync === 'year') {
-    const yearNum = parseInt(year, 10);
-    const isLeap = (yearNum % 4 === 0 && yearNum % 100 !== 0) || (yearNum % 400 === 0);
-    const totalDaysInYear = isLeap ? 366 : 365;
+      job.progress = "Đang truyền tải dữ liệu hàng loạt lên máy chủ Google Sheets...";
+      job.percent = 85;
+      activeSyncJobs.set(jobId, { ...job });
 
-    const yearPrefix = `${year}-`;
-    const yearReports = reports.filter(r => r.date.startsWith(yearPrefix));
-    const draftCount = yearReports.filter(r => r.status === 'draft').length;
-    const missingCount = totalDaysInYear - yearReports.length;
-
-    largeSyncSummary = {
-      syncedCount: reportsToSync.length,
-      unsyncedCount: totalDaysInYear - reportsToSync.length,
-      reasons: [
-        { reason: "Bản nháp (chưa được duyệt)", count: draftCount },
-        { reason: "Không có dữ liệu báo cáo", count: missingCount }
-      ]
-    };
-  } else if (typeOfSync === 'all') {
-    const draftCount = reports.filter(r => r.status === 'draft').length;
-    largeSyncSummary = {
-      syncedCount: reportsToSync.length,
-      unsyncedCount: draftCount,
-      reasons: [
-        { reason: "Bản nháp (chưa được duyệt)", count: draftCount }
-      ]
-    };
-  }
-
-  // Gửi yêu cầu lên Google Sheets API
-  try {
-    const googleApiUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`;
-    
-    const response = await googleFetch(googleApiUrl, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${cleanToken}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        valueInputOption: "USER_ENTERED",
-        data: dataPayload
-      })
-    });
-
-    const resultData = await response.json();
-
-    if (!response.ok) {
-      console.log("[Sheets API Sync Info] Google Sheets API response status not ok:", JSON.stringify(resultData));
-      const errMsg = resultData.error?.message || "Lỗi giao dịch với Google API.";
-      return res.status(response.status).json({ 
-        error: `Không thể cập nhật Google Sheets: ${errMsg}`,
-        details: resultData 
+      // Gửi yêu cầu lên Google Sheets API
+      const googleApiUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`;
+      
+      const response = await googleFetch(googleApiUrl, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${cleanToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          valueInputOption: "USER_ENTERED",
+          data: dataPayload
+        })
       });
-    }
 
-    // Ghi nhận Audit Log
-    let detailsLogText = "";
-    let successMsgText = "";
+      const resultData = await response.json();
 
-    if (typeOfSync === 'day') {
-      detailsLogText = `Đồng bộ số liệu báo cáo ngày ${date} lên Google Sheets`;
-      successMsgText = `Đã đồng bộ thành công dữ liệu ngày ${date} lên Google Sheets.`;
-    } else if (typeOfSync === 'week') {
-      detailsLogText = `Đồng bộ số liệu báo cáo tuần chứa ngày ${date} lên Google Sheets (${reportsToSync.length} ngày)`;
-      successMsgText = `Đã đồng bộ thành công dữ liệu tuần chứa ngày ${date} lên Google Sheets.`;
-    } else if (typeOfSync === 'month') {
-      detailsLogText = `Đồng bộ báo cáo Tháng ${month}/${year} lên Google Sheets (${reportsToSync.length} ngày)`;
-      successMsgText = `Đã đồng bộ thành công dữ liệu của báo cáo Tháng ${month}/${year}.`;
-    } else if (typeOfSync === 'year') {
-      detailsLogText = `Đồng bộ báo cáo cả năm ${year} lên Google Sheets (${reportsToSync.length} ngày)`;
-      successMsgText = `Đã đồng bộ thành công dữ liệu năm ${year} lên Google Sheets.`;
-    } else if (typeOfSync === 'all') {
-      detailsLogText = `Đồng bộ toàn bộ báo cáo trong hệ thống lên Google Sheets (${reportsToSync.length} ngày)`;
-      successMsgText = `Đã đồng bộ toàn bộ dữ liệu báo cáo trong hệ thống lên Google Sheets (${reportsToSync.length} ngày).`;
-    }
+      if (!response.ok) {
+        console.log("[Sheets API Sync Info] Google Sheets API response status not ok:", JSON.stringify(resultData));
+        const errMsg = resultData.error?.message || "Lỗi giao dịch với Google API.";
+        throw new Error(`Không thể cập nhật Google Sheets: ${errMsg}`);
+      }
 
-    serverAuditLogs.unshift({
-      id: "log_" + Date.now(),
-      actor: req.body.activeUser || "Hệ thống",
-      action: "Đồng bộ Google Sheets",
-      details: detailsLogText,
-      timestamp: new Date().toISOString()
-    });
+      job.progress = "Đang ghi nhận nhật ký hệ thống...";
+      job.percent = 95;
+      activeSyncJobs.set(jobId, { ...job });
 
-    res.json({
-      success: true,
-      message: successMsgText,
-      updatedRangesCount: dataPayload.length,
-      syncType: typeOfSync,
-      overwrite: isOverwrite,
-      details: {
+      // Ghi nhận Audit Log
+      let detailsLogText = "";
+      let successMsgText = "";
+
+      if (typeOfSync === 'day') {
+        detailsLogText = `Đồng bộ số liệu báo cáo ngày ${date} lên Google Sheets`;
+        successMsgText = `Đã đồng bộ thành công dữ liệu ngày ${date} lên Google Sheets.`;
+      } else if (typeOfSync === 'week') {
+        detailsLogText = `Đồng bộ số liệu báo cáo tuần chứa ngày ${date} lên Google Sheets (${reportsToSync.length} ngày)`;
+        successMsgText = `Đã đồng bộ thành công dữ liệu tuần chứa ngày ${date} lên Google Sheets.`;
+      } else if (typeOfSync === 'month') {
+        detailsLogText = `Đồng bộ báo cáo Tháng ${month}/${year} lên Google Sheets (${reportsToSync.length} ngày)`;
+        successMsgText = `Đã đồng bộ thành công dữ liệu của báo cáo Tháng ${month}/${year}.`;
+      } else if (typeOfSync === 'year') {
+        detailsLogText = `Đồng bộ báo cáo cả năm ${year} lên Google Sheets (${reportsToSync.length} ngày)`;
+        successMsgText = `Đã đồng bộ thành công dữ liệu năm ${year} lên Google Sheets.`;
+      } else if (typeOfSync === 'all') {
+        detailsLogText = `Đồng bộ toàn bộ báo cáo trong hệ thống lên Google Sheets (${reportsToSync.length} ngày)`;
+        successMsgText = `Đã đồng bộ toàn bộ dữ liệu báo cáo trong hệ thống lên Google Sheets (${reportsToSync.length} ngày).`;
+      }
+
+      serverAuditLogs.unshift({
+        id: "log_" + Date.now(),
+        actor: activeUser || "Hệ thống",
+        action: "Đồng bộ Google Sheets",
+        details: detailsLogText,
+        timestamp: new Date().toISOString()
+      });
+
+      // Complete job
+      job.status = 'completed';
+      job.percent = 100;
+      job.progress = 'Đồng bộ hoàn tất!';
+      job.message = successMsgText;
+      job.updatedRangesCount = dataPayload.length;
+      job.details = {
         dayDetails: singleDayLogs,
         syncedDays,
         unsyncedDays,
         largeSync: largeSyncSummary
-      }
-    });
+      };
+      activeSyncJobs.set(jobId, { ...job });
 
-  } catch (err: any) {
-    console.log("[Sheets Sync Network Info] Exception in Sheets request:", err?.message || err);
-    res.status(500).json({ 
-      error: "Không thể kết nối đến máy chủ Google Sheets.", 
-      details: err?.message || "" 
-    });
-  }
+    } catch (err: any) {
+      console.log("[Sheets Sync Network Info] Background Sync Exception:", err?.message || err);
+      job.status = 'failed';
+      job.error = err?.message || "Không thể kết nối đến máy chủ Google Sheets.";
+      job.progress = `Lỗi đồng bộ: ${err?.message || "Lỗi không xác định."}`;
+      activeSyncJobs.set(jobId, { ...job });
+    }
+  });
+
+  // Response immediately
+  res.json({
+    success: true,
+    queued: true,
+    jobId: jobId,
+    message: "Đã tiếp nhận và xếp hàng đồng bộ Google Sheets ngầm thành công."
+  });
 });
 
 // 7. Google Sheets API Pull Endpoint

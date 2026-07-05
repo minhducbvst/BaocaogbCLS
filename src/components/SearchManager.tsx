@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { DailyReport, Meeting, User, CategoryKey, ReportItem } from '../types';
 import { CATEGORIES, USERS } from '../data';
 import { formatDateToDDMMYYYY } from '../utils/date';
@@ -36,6 +36,48 @@ export default function SearchManager({
   onNavigateToReport,
   onNavigateToMeeting
 }: SearchManagerProps) {
+  // Local state for reports to support fetching historical reports without inflating the global state
+  const [localReports, setLocalReports] = useState<DailyReport[]>(reports);
+  const [isFetchingHistory, setIsFetchingHistory] = useState(false);
+  const [historyFetchStatus, setHistoryFetchStatus] = useState<'idle' | 'success' | 'error'>('idle');
+
+  useEffect(() => {
+    setLocalReports(reports);
+  }, [reports]);
+
+  const handleFetchHistoryReports = async () => {
+    setIsFetchingHistory(true);
+    setHistoryFetchStatus('idle');
+    try {
+      let queryUrl = '/api/reports?';
+      if (startDate) queryUrl += `startDate=${startDate}&`;
+      if (endDate) queryUrl += `endDate=${endDate}&`;
+      
+      const res = await fetch(queryUrl);
+      if (res.ok) {
+        const data = await res.json();
+        // Merge without duplicates
+        setLocalReports(prev => {
+          const merged = [...prev];
+          data.forEach((item: DailyReport) => {
+            if (!merged.some(r => r.date === item.date)) {
+              merged.push(item);
+            }
+          });
+          return merged;
+        });
+        setHistoryFetchStatus('success');
+      } else {
+        setHistoryFetchStatus('error');
+      }
+    } catch (err) {
+      console.error("Lỗi khi tải lịch sử báo cáo:", err);
+      setHistoryFetchStatus('error');
+    } finally {
+      setIsFetchingHistory(false);
+    }
+  };
+
   // Search Mode: Unified, Reports Only, Meetings Only
   const [searchTarget, setSearchTarget] = useState<'all' | 'reports' | 'meetings'>('all');
 
@@ -124,7 +166,7 @@ export default function SearchManager({
 
     // 1. Process Reports
     if (searchTarget === 'all' || searchTarget === 'reports') {
-      reports.forEach(report => {
+      localReports.forEach(report => {
         const reportSummary = getReportSummary(report.items);
         const reportTitle = `Báo cáo số liệu giao ban nội bộ ngày ${report.date}`;
         const formattedDate = report.date; // "YYYY-MM-DD"
@@ -324,7 +366,7 @@ export default function SearchManager({
       return 0;
     });
 
-  }, [searchTarget, query, author, startDate, endDate, selectedStatus, selectedCategories, sortBy, reports, meetings]);
+  }, [searchTarget, query, author, startDate, endDate, selectedStatus, selectedCategories, sortBy, localReports, meetings]);
 
   // Aggregate statistics derived from filtered results
   const statsSummary = useMemo(() => {
@@ -458,6 +500,26 @@ export default function SearchManager({
                   className="w-full p-1 border border-slate-205 rounded-md bg-slate-50 text-[11px] font-mono font-bold focus:outline-hidden"
                 />
               </div>
+            </div>
+
+            {/* Cloud Query Loader for Large Dataset Scaling */}
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={handleFetchHistoryReports}
+                disabled={isFetchingHistory}
+                className="w-full mt-1.5 py-1 px-2.5 rounded-md bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-[10px] font-black text-indigo-700 transition flex items-center justify-center gap-1.5 shadow-4xs cursor-pointer disabled:opacity-50"
+              >
+                <CalendarDays className="w-3.5 h-3.5 text-indigo-500" />
+                {isFetchingHistory ? 'Đang truy vấn đám mây...' : 'Tải dữ liệu báo cáo lịch sử'}
+              </button>
+              
+              {historyFetchStatus === 'success' && (
+                <p className="text-[9px] text-emerald-600 font-semibold text-center mt-1 animate-fade-in">✓ Đã nạp thành công báo cáo thời kỳ chỉ định!</p>
+              )}
+              {historyFetchStatus === 'error' && (
+                <p className="text-[9px] text-rose-600 font-semibold text-center mt-1 animate-fade-in">✗ Lỗi truy xuất cơ sở dữ liệu. Thử lại sau.</p>
+              )}
             </div>
           </div>
 

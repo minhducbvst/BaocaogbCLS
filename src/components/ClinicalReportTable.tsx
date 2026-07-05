@@ -66,7 +66,10 @@ export default function ClinicalReportTable({
     handleSyncToSheets,
     proceedSyncToSheets,
     handlePullFromSheets,
-    proceedPullFromSheets
+    proceedPullFromSheets,
+    syncProgress,
+    syncPercent,
+    syncJobStatus
   } = sheetsSync;
 
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
@@ -1443,6 +1446,9 @@ export default function ClinicalReportTable({
         handleOAuthConnect={handleOAuthConnect}
         handleSyncToSheets={handleSyncToSheets}
         handlePullFromSheets={handlePullFromSheets}
+        syncProgress={syncProgress}
+        syncPercent={syncPercent}
+        syncJobStatus={syncJobStatus}
       />
 
       {/* Primary Data Input Button / Edit Actions placed on a line below */}
@@ -2264,6 +2270,48 @@ export default function ClinicalReportTable({
                 Đồng ý ghi đè 💥
               </button>
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Floating real-time background sync progress widget */}
+      {isSyncingSheets && syncProgress && createPortal(
+        <div className="fixed bottom-5 right-5 bg-slate-900/95 dark:bg-slate-950/95 text-white p-4.5 rounded-xl shadow-2xl border border-indigo-500/30 backdrop-blur-md max-w-sm w-80 space-y-3 animate-slide-in z-[50000] text-left">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="p-1 rounded bg-indigo-950/80 text-indigo-400">
+                <RefreshCw className="w-4 h-4 animate-spin text-indigo-400" />
+              </span>
+              <span className="text-[10px] font-black tracking-wider uppercase font-sans text-indigo-200">
+                Đồng bộ Google Sheets ngầm...
+              </span>
+            </div>
+            <span className="text-[11px] font-mono font-black text-indigo-300 bg-indigo-950 px-2 py-0.5 rounded-full">
+              {syncPercent}%
+            </span>
+          </div>
+
+          <p className="text-[11px] text-slate-200 font-bold leading-relaxed font-sans">
+            ⏳ {syncProgress}
+          </p>
+
+          <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+            <div 
+              className="bg-indigo-500 h-full rounded-full transition-all duration-300 ease-out" 
+              style={{ width: `${syncPercent}%` }}
+            />
+          </div>
+
+          <div className="text-[10px] text-slate-400 font-medium font-sans flex items-center justify-between pt-1 border-t border-slate-800">
+            <span>Có thể đóng bảng mà không bị chặn</span>
+            <button 
+              type="button" 
+              onClick={() => setIsGoogleSyncModalOpen(true)}
+              className="font-black text-indigo-400 hover:underline cursor-pointer"
+            >
+              Xem chi tiết ➔
+            </button>
           </div>
         </div>,
         document.body

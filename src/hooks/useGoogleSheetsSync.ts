@@ -30,6 +30,12 @@ export function useGoogleSheetsSync(
   const [confirmSheetSync, setConfirmSheetSync] = useState<ConfirmSync | null>(null);
   const [confirmSheetPull, setConfirmSheetPull] = useState<ConfirmSync | null>(null);
 
+  // Background Job States
+  const [syncProgress, setSyncProgress] = useState<string>('');
+  const [syncPercent, setSyncPercent] = useState<number>(0);
+  const [syncJobId, setSyncJobId] = useState<string | null>(null);
+  const [syncJobStatus, setSyncJobStatus] = useState<'queued' | 'processing' | 'completed' | 'failed' | null>(null);
+
   useEffect(() => {
     setSyncSelectedDate(activeDate);
   }, [activeDate]);
@@ -88,6 +94,9 @@ export function useGoogleSheetsSync(
   const proceedSyncToSheets = async (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => {
     setIsSyncingSheets(true);
     setSheetsSyncMessage(null);
+    setSyncProgress('Đang gửi yêu cầu đồng bộ...');
+    setSyncPercent(5);
+    setSyncJobStatus('queued');
 
     const freshToken = localStorage.getItem('google_access_token') || googleAccessToken;
     const freshUrl = localStorage.getItem('google_spreadsheet_url') || googleSpreadsheetUrl;
@@ -117,15 +126,70 @@ export function useGoogleSheetsSync(
 
       const data = await response.json();
 
-      if (response.ok) {
+      if (response.ok && data.queued && data.jobId) {
+        const jobId = data.jobId;
+        setSyncJobId(jobId);
+        
+        let isDone = false;
+        let attempts = 0;
+        const maxAttempts = 300; // 5 minutes max
+
+        while (!isDone && attempts < maxAttempts) {
+          attempts++;
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+
+          try {
+            const statusRes = await fetch(`/api/sheets/sync-status?jobId=${jobId}`);
+            if (statusRes.ok) {
+              const jobData = await statusRes.json();
+              setSyncProgress(jobData.progress || 'Đang xử lý...');
+              setSyncPercent(jobData.percent || 0);
+              setSyncJobStatus(jobData.status);
+
+              if (jobData.status === 'completed') {
+                isDone = true;
+                setSheetsSyncMessage({
+                  type: 'success',
+                  text: jobData.message || 'Đồng bộ Google Sheets thành công!',
+                  syncType: jobData.syncType || timeRange,
+                  overwrite: jobData.overwrite !== undefined ? jobData.overwrite : overwrite,
+                  details: jobData.details
+                });
+                break;
+              } else if (jobData.status === 'failed') {
+                isDone = true;
+                setSheetsSyncMessage({
+                  type: 'error',
+                  text: jobData.error || 'Lỗi đồng bộ Google Sheets.'
+                });
+                break;
+              }
+            }
+          } catch (pollErr) {
+            console.error('Error polling sync job status:', pollErr);
+          }
+        }
+
+        if (attempts >= maxAttempts) {
+          setSyncJobStatus('failed');
+          setSheetsSyncMessage({
+            type: 'error',
+            text: 'Tiến trình đồng bộ chạy ngầm quá thời gian phản hồi cho phép.'
+          });
+        }
+      } else if (response.ok) {
+        setSyncJobStatus('completed');
+        setSyncPercent(100);
+        setSyncProgress('Đồng bộ thành công.');
         setSheetsSyncMessage({
           type: 'success',
           text: data.message || 'Đồng bộ Google Sheets thành công!',
-          syncType: data.syncType,
-          overwrite: data.overwrite,
+          syncType: data.syncType || timeRange,
+          overwrite: data.overwrite !== undefined ? data.overwrite : overwrite,
           details: data.details
         });
       } else {
+        setSyncJobStatus('failed');
         if (response.status === 401 || data.reauthRequired || (data.error && (data.error.includes("401") || data.error.includes("UNAUTHENTICATED") || data.error.includes("credentials")))) {
           setSheetsSyncMessage({
             type: 'error',
@@ -139,6 +203,7 @@ export function useGoogleSheetsSync(
         }
       }
     } catch (err: any) {
+      setSyncJobStatus('failed');
       setSheetsSyncMessage({
         type: 'error',
         text: 'Lỗi kết nối mạng: Không thể liên lạc được với máy chủ.'
@@ -253,6 +318,14 @@ export function useGoogleSheetsSync(
     handleSyncToSheets,
     proceedSyncToSheets,
     handlePullFromSheets,
-    proceedPullFromSheets
+    proceedPullFromSheets,
+    // Background polling states
+    syncProgress,
+    syncPercent,
+    syncJobId,
+    syncJobStatus,
+    setSyncProgress,
+    setSyncPercent,
+    setSyncJobStatus
   };
 }
