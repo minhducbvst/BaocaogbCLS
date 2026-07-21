@@ -45,13 +45,49 @@ export async function googleFetch(
   saveSettingsCallback?: (updatedSettings: Partial<GoogleSettings>) => Promise<void> | void
 ): Promise<Response> {
   const token = settings.googleAccessToken || "";
-  const headers = new Headers(options.headers || {});
   
-  if (token && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
+  // Convert any options.headers format into a clean, plain JS Record object
+  const headersObj: Record<string, string> = {};
+  if (options.headers) {
+    if (options.headers instanceof Headers) {
+      options.headers.forEach((value, key) => {
+        headersObj[key] = value;
+      });
+    } else if (Array.isArray(options.headers)) {
+      options.headers.forEach(([key, value]) => {
+        headersObj[key] = value;
+      });
+    } else {
+      Object.assign(headersObj, options.headers);
+    }
+  }
+
+  if (token && !headersObj["Authorization"]) {
+    headersObj["Authorization"] = `Bearer ${token}`;
   }
   
-  const currentOptions = { ...options, headers };
+  // Inject Referer and Origin to bypass Google Cloud restricted API key restrictions
+  let referer = typeof process !== "undefined" && process.env ? (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL) : undefined;
+  if (!referer) {
+    referer = "https://baocaogbcls.onrender.com/";
+  }
+  if (referer && !referer.endsWith("/")) {
+    referer += "/";
+  }
+
+  if (referer) {
+    delete headersObj["referer"];
+    delete headersObj["origin"];
+    headersObj["Referer"] = referer;
+    try {
+      const parsedUrl = new URL(referer);
+      headersObj["Origin"] = parsedUrl.origin;
+    } catch {
+      headersObj["Origin"] = "https://baocaogbcls.onrender.com";
+    }
+  }
+  
+  const currentOptions = { ...options, headers: headersObj };
   let response = await fetch(url, currentOptions);
   
   const envClientId = typeof process !== "undefined" && process.env ? process.env.GOOGLE_CLIENT_ID : undefined;
@@ -85,9 +121,20 @@ export async function googleFetch(
         }
         console.log("[googleFetch] Token refreshed successfully. Retrying Google Sheets request...");
         
-        const retryHeaders = new Headers(options.headers || {});
-        retryHeaders.set("Authorization", `Bearer ${freshToken}`);
-        response = await fetch(url, { ...options, headers: retryHeaders });
+        const retryHeadersObj: Record<string, string> = { ...headersObj };
+        retryHeadersObj["Authorization"] = `Bearer ${freshToken}`;
+        if (referer) {
+          delete retryHeadersObj["referer"];
+          delete retryHeadersObj["origin"];
+          retryHeadersObj["Referer"] = referer;
+          try {
+            const parsedUrl = new URL(referer);
+            retryHeadersObj["Origin"] = parsedUrl.origin;
+          } catch {
+            retryHeadersObj["Origin"] = "https://baocaogbcls.onrender.com";
+          }
+        }
+        response = await fetch(url, { ...options, headers: retryHeadersObj });
       }
     } catch (refreshErr: any) {
       console.error("[googleFetch] Failed to auto-refresh token during retry:", refreshErr?.message || refreshErr);
@@ -106,9 +153,22 @@ export async function googleFetch(
       } else {
         apiKeyUrl += `?key=${settings.googleApiKey}`;
       }
-      const retryHeaders = new Headers(options.headers || {});
-      retryHeaders.delete("Authorization"); // Remove expired/invalid Authorization token
-      response = await fetch(apiKeyUrl, { ...options, headers: retryHeaders });
+      const apiKeyHeadersObj: Record<string, string> = { ...headersObj };
+      delete apiKeyHeadersObj["Authorization"]; // Remove expired/invalid Authorization token
+      delete apiKeyHeadersObj["authorization"];
+      
+      if (referer) {
+        delete apiKeyHeadersObj["referer"];
+        delete apiKeyHeadersObj["origin"];
+        apiKeyHeadersObj["Referer"] = referer;
+        try {
+          const parsedUrl = new URL(referer);
+          apiKeyHeadersObj["Origin"] = parsedUrl.origin;
+        } catch {
+          apiKeyHeadersObj["Origin"] = "https://baocaogbcls.onrender.com";
+        }
+      }
+      response = await fetch(apiKeyUrl, { ...options, headers: apiKeyHeadersObj });
     } catch (apiKeyErr: any) {
       console.error("[googleFetch] Failed to retry with Google API Key:", apiKeyErr?.message || apiKeyErr);
     }

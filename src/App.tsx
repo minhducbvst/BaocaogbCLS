@@ -119,10 +119,11 @@ export default function App() {
   const [isSimulating, setIsSimulating] = useState(false);
 
   // Load all initial mock databases from the server
-  const fetchAllData = async () => {
+  const fetchAllData = async (targetDate?: string) => {
     setIsSyncing(true);
     try {
-      const res = await fetch('/api/all-data');
+      const dateToFetch = targetDate || activeDate;
+      const res = await fetch(`/api/all-data?activeDate=${encodeURIComponent(dateToFetch || '')}`);
       if (!res.ok) {
         if (res.status === 429) {
           console.warn("Rate limit (429) hit for /api/all-data. Falling back to cached state.");
@@ -251,11 +252,13 @@ export default function App() {
   };
 
   useEffect(() => {
-    fetchAllData();
+    fetchAllData(activeDate);
     // Poll updates every 10 seconds to simulate real-time synchronization
-    const interval = setInterval(fetchAllData, 10000);
+    const interval = setInterval(() => {
+      fetchAllData(activeDate);
+    }, 10000);
     return () => clearInterval(interval);
-  }, []);
+  }, [activeDate]);
 
   // Centralized Google OAuth parsing & Restore OAuth tab/subtab location across page reloads
   useEffect(() => {

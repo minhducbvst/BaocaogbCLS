@@ -267,7 +267,14 @@ export function useGoogleSheetsSync(
       if (response.ok) {
         setSheetsSyncMessage({
           type: 'success',
-          text: data.message || 'Tải dữ liệu từ Google Sheets thành công!'
+          text: data.message || 'Tải dữ liệu từ Google Sheets thành công!',
+          syncType: timeRange,
+          details: {
+            pulledDates: data.pulledDates || [],
+            countUpdated: data.countUpdated,
+            countCreated: data.countCreated,
+            countSkipped: data.countSkipped
+          }
         });
         if (onRefreshData) {
           await onRefreshData();

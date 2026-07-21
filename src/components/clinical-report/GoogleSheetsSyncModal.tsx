@@ -30,6 +30,7 @@ interface GoogleSheetsSyncModalProps {
   syncProgress?: string;
   syncPercent?: number;
   syncJobStatus?: 'queued' | 'processing' | 'completed' | 'failed' | null;
+  setActiveDate?: (date: string) => void;
 }
 
 export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
@@ -52,6 +53,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
   syncProgress = '',
   syncPercent = 0,
   syncJobStatus = null,
+  setActiveDate,
 }) => {
   const [syncDirection, setSyncDirection] = useState<'push' | 'pull'>('push');
   const [syncTimeRange, setSyncTimeRange] = useState<'day' | 'week' | 'month' | 'year'>('day');
@@ -602,6 +604,41 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                             <span className="font-bold font-mono">{r.count} ngày</span>
                           </div>
                         ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 4. Pulled Dates Details (Pull mode) */}
+                  {sheetsSyncMessage.details && sheetsSyncMessage.details.pulledDates && sheetsSyncMessage.details.pulledDates.length > 0 && (
+                    <div className="space-y-2 border-t border-slate-150 dark:border-slate-800 pt-2 text-left">
+                      <p className="text-[11px] text-slate-650 dark:text-slate-400 font-bold leading-relaxed flex items-center gap-1.5">
+                        <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                        Các ngày có số liệu đã tải về (Bấm chọn ngày để xem chi tiết):
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-1.5 bg-white dark:bg-slate-950 border border-slate-150 dark:border-slate-800/85 rounded-lg shadow-inner">
+                        {sheetsSyncMessage.details.pulledDates.map((dateStr: string) => {
+                          const formattedDate = dateStr.split('-').reverse().join('/');
+                          const isCurrentlySelected = syncSelectedDate === dateStr;
+                          return (
+                            <button
+                              key={dateStr}
+                              type="button"
+                              onClick={() => {
+                                if (setActiveDate) {
+                                  setActiveDate(dateStr);
+                                }
+                                setSyncSelectedDate(dateStr);
+                              }}
+                              className={`px-2.5 py-1 text-[11px] font-mono font-bold rounded-md border transition cursor-pointer select-none ${
+                                isCurrentlySelected
+                                  ? "bg-emerald-600 border-emerald-600 text-white shadow-3xs"
+                                  : "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-100 dark:border-emerald-900/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+                              }`}
+                            >
+                              {formattedDate} {isCurrentlySelected && "👁️"}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}

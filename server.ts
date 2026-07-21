@@ -590,11 +590,12 @@ let workReports = [
 app.get("/api/all-data", async (req, res) => {
   await autoRefreshGoogleTokenIfNeeded();
   
-  let filteredReports = reports;
+  let filteredReports = [...reports];
   const startDate = req.query.startDate as string;
   const endDate = req.query.endDate as string;
   const month = req.query.month as string;
   const year = req.query.year as string;
+  const activeDate = req.query.activeDate as string;
 
   if (startDate || endDate) {
     if (startDate) {
@@ -612,6 +613,20 @@ app.get("/api/all-data", async (req, res) => {
     threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
     const minDateStr = threeMonthsAgo.toISOString().split('T')[0];
     filteredReports = filteredReports.filter(r => r.date >= minDateStr);
+
+    // Also include reports from the activeDate's month so that they are loaded in the frontend state
+    if (activeDate) {
+      const parts = activeDate.split("-");
+      if (parts.length === 3) {
+        const activeMonthPrefix = `${parts[0]}-${parts[1]}`;
+        const monthReports = reports.filter(r => r.date.startsWith(activeMonthPrefix));
+        for (const mr of monthReports) {
+          if (!filteredReports.some(r => r.date === mr.date)) {
+            filteredReports.push(mr);
+          }
+        }
+      }
+    }
   }
 
   res.json({
@@ -3307,6 +3322,7 @@ app.post("/api/sheets/pull", async (req, res) => {
   let countUpdated = 0;
   let countCreated = 0;
   let countSkipped = 0;
+  const pulledDates: string[] = [];
 
   // Process fetched ranges
   for (const ymKey of groupKeys) {
@@ -3426,6 +3442,9 @@ app.post("/api/sheets/pull", async (req, res) => {
             };
             saveDocument("reports", targetDateStr, reports[existingIdx]);
             countUpdated++;
+            if (!pulledDates.includes(targetDateStr)) {
+              pulledDates.push(targetDateStr);
+            }
           } else {
             countSkipped++;
           }
@@ -3441,6 +3460,9 @@ app.post("/api/sheets/pull", async (req, res) => {
         };
         saveDocument("reports", targetDateStr, reports[existingIdx]);
         countUpdated++;
+        if (!pulledDates.includes(targetDateStr)) {
+          pulledDates.push(targetDateStr);
+        }
       } else {
         const newReport = {
           date: targetDateStr,
@@ -3453,9 +3475,15 @@ app.post("/api/sheets/pull", async (req, res) => {
         reports.push(newReport);
         saveDocument("reports", targetDateStr, newReport);
         countCreated++;
+        if (!pulledDates.includes(targetDateStr)) {
+          pulledDates.push(targetDateStr);
+        }
       }
     }
   }
+
+  // Sort pulledDates chronologically
+  pulledDates.sort();
 
   // Submit Audit Log and Notification
   let detailsLog = "";
@@ -3505,7 +3533,8 @@ app.post("/api/sheets/pull", async (req, res) => {
     message: successMessage,
     countUpdated,
     countCreated,
-    countSkipped
+    countSkipped,
+    pulledDates
   });
 });
 
@@ -3727,7 +3756,9 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
     // Set Referer and Origin to bypass restricted API key restrictions
     let referer = customReferer;
     if (!referer) {
-      if (process.env.RENDER_EXTERNAL_URL) {
+      if (process.env.APP_URL) {
+        referer = process.env.APP_URL;
+      } else if (process.env.RENDER_EXTERNAL_URL) {
         referer = process.env.RENDER_EXTERNAL_URL;
       } else {
         referer = "https://baocaogbcls.onrender.com/";

@@ -1449,6 +1449,7 @@ export default function ClinicalReportTable({
         syncProgress={syncProgress}
         syncPercent={syncPercent}
         syncJobStatus={syncJobStatus}
+        setActiveDate={setActiveDate}
       />
 
       {/* Primary Data Input Button / Edit Actions placed on a line below */}
