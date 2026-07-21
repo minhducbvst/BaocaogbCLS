@@ -1,7 +1,7 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { DailyReport, ReportItem, CategoryKey, PrintSettings } from '../types';
 import { CATEGORIES, DEFAULT_PRINT_SETTINGS } from '../data';
-import { formatDateToDDMMYYYY } from '../utils/date';
+import { formatDateToDDMMYYYY, shiftDateString } from '../utils/date';
 import * as XLSX from 'xlsx';
 import {
   AreaChart,
@@ -34,6 +34,8 @@ import {
   Sparkles,
   Info,
   Layers,
+  Bell,
+  X,
   ArrowRight,
   TrendingUp as TrendUpIcon,
   RefreshCw,
@@ -54,6 +56,7 @@ import {
 interface DashboardProps {
   reports: DailyReport[];
   procedures: Omit<ReportItem, 'bh' | 'nd'>[];
+  latestReportDateWithData?: string | null;
 }
 
 // Custom pricing estimator for hospital administrative analytics (VND)
@@ -65,7 +68,7 @@ const ESTIMATE_PRICES = {
   xetNghiem: { bh: 55000, nd: 90000 }
 };
 
-export default function Dashboard({ reports, procedures }: DashboardProps) {
+export default function Dashboard({ reports, procedures, latestReportDateWithData }: DashboardProps) {
   // 1. Sort reports historically
   const sortedReports = useMemo(() => {
     return [...reports].sort((a, b) => a.date.localeCompare(b.date));
@@ -84,13 +87,18 @@ export default function Dashboard({ reports, procedures }: DashboardProps) {
 
   // 2b. Tìm ngày gần nhất đã có đầy đủ dữ liệu (trạng tháiapproved và có phát sinh ca bệnh > 0)
   const defaultFullDataDate = useMemo(() => {
+    // Ưu tiên ngày báo cáo gần nhất có dữ liệu thực tế do server thông báo
+    if (latestReportDateWithData) {
+      return latestReportDateWithData;
+    }
+
     if (sortedReports.length === 0) {
       return dateBounds.max;
     }
     // Lướt ngược từ ngày gần nhất về sau
     for (let i = sortedReports.length - 1; i >= 0; i--) {
       const rep = sortedReports[i];
-      const hasData = rep.items.some(it => (it.bh || 0) > 0 || (it.nd || 0) > 0);
+      const hasData = rep.items && rep.items.some(it => (it.bh || 0) > 0 || (it.nd || 0) > 0);
       if (rep.status === 'approved' && hasData) {
         return rep.date;
       }
@@ -98,13 +106,13 @@ export default function Dashboard({ reports, procedures }: DashboardProps) {
     // Dự phòng 1: Ngày phát sinh bất kỳ ca bệnh nào
     for (let i = sortedReports.length - 1; i >= 0; i--) {
       const rep = sortedReports[i];
-      const hasData = rep.items.some(it => (it.bh || 0) > 0 || (it.nd || 0) > 0);
+      const hasData = rep.items && rep.items.some(it => (it.bh || 0) > 0 || (it.nd || 0) > 0);
       if (hasData) {
         return rep.date;
       }
     }
     return dateBounds.max;
-  }, [sortedReports, dateBounds.max]);
+  }, [sortedReports, dateBounds.max, latestReportDateWithData]);
 
   // 3. State Definitions
   const [timePreset, setTimePreset] = useState<'day' | 'all' | 'firstHalf' | 'secondHalf' | 'last7' | 'custom'>('day');
@@ -115,6 +123,17 @@ export default function Dashboard({ reports, procedures }: DashboardProps) {
   const [selectedProcedure, setSelectedProcedure] = useState<string>('all'); // ReportItem details
   const [procTableSearch, setProcTableSearch] = useState<string>('');
   const [showFilters, setShowFilters] = useState<boolean>(false);
+  const [showToast, setShowToast] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (defaultFullDataDate) {
+      setShowToast(true);
+      const timer = setTimeout(() => {
+        setShowToast(false);
+      }, 7000);
+      return () => clearTimeout(timer);
+    }
+  }, [defaultFullDataDate]);
   
   // Custom Column Visibility states
   const [visibleColumns, setVisibleColumns] = useState<{
@@ -327,6 +346,17 @@ export default function Dashboard({ reports, procedures }: DashboardProps) {
     return uniqueWeeks.find(w => w.startStr === startDate && w.endStr === endDate);
   }, [uniqueWeeks, startDate, endDate]);
 
+  // Keep startDate and endDate in sync with defaultFullDataDate ONLY ONCE on mount or when reports are first loaded.
+  // This allows the user to manually select and view any dates without data thereafter.
+  const hasInitializedRef = useRef(false);
+  useEffect(() => {
+    if (defaultFullDataDate && !hasInitializedRef.current) {
+      setStartDate(defaultFullDataDate);
+      setEndDate(defaultFullDataDate);
+      hasInitializedRef.current = true;
+    }
+  }, [defaultFullDataDate]);
+
   // Sync date range pickers when preset states are updated
   useEffect(() => {
     if (sortedReports.length === 0) return;
@@ -505,10 +535,49 @@ export default function Dashboard({ reports, procedures }: DashboardProps) {
     };
   };
 
+  // Helper: Get all dates in range YYYY-MM-DD
+  const getDatesInRange = (startStr: string, endStr: string): string[] => {
+    const dates: string[] = [];
+    let current = startStr;
+    let count = 0;
+    while (current <= endStr && count < 366) {
+      dates.push(current);
+      current = shiftDateString(current, 1);
+      count++;
+    }
+    return dates;
+  };
+
   // 6. MAIN CALCULATION - Selected Period Stats
   const activeFilteredReports = useMemo(() => {
-    return sortedReports.filter(r => r.date >= startDate && r.date <= endDate);
-  }, [sortedReports, startDate, endDate]);
+    if (!startDate || !endDate) return [];
+    
+    const reportMap = new Map<string, DailyReport>();
+    sortedReports.forEach(r => {
+      reportMap.set(r.date, r);
+    });
+
+    const dates = getDatesInRange(startDate, endDate);
+    return dates.map(dateStr => {
+      const existing = reportMap.get(dateStr);
+      if (existing) return existing;
+      
+      // Return a virtual empty report
+      return {
+        date: dateStr,
+        items: procedures.map(p => ({
+          id: p.id,
+          name: p.name,
+          category: p.category,
+          bh: 0,
+          nd: 0
+        })),
+        submittedBy: 'System',
+        submittedAt: '',
+        status: 'approved' as const
+      };
+    });
+  }, [sortedReports, startDate, endDate, procedures]);
 
   const currentStats = useMemo(() => {
     return computeReportStats(activeFilteredReports);
@@ -1227,96 +1296,107 @@ export default function Dashboard({ reports, procedures }: DashboardProps) {
   return (
     <div className="space-y-4">
       
-      {/* 1. TOP TITLE BANNER */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-3xs flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 text-emerald-600 bg-emerald-50 border border-emerald-100 rounded-lg px-2.5 py-0.5 text-[10px] font-black tracking-wider uppercase">
-            <Award className="w-3.5 h-3.5 text-emerald-500" />
-            Hệ thống Quản lý Hiệu suất Cận lâm sàng Executive
+      {/* FLOATING NOTIFICATION TOAST FOR LATEST REPORTED DATE */}
+      {showToast && defaultFullDataDate && (
+        <div className="fixed bottom-5 right-5 z-[9999] max-w-sm w-full bg-slate-900 text-white rounded-xl shadow-2xl border border-slate-800 p-4 animate-fade-in flex items-start gap-3.5 transition-all">
+          <div className="p-2 bg-indigo-600 rounded-lg text-white shrink-0">
+            <Bell className="w-4 h-4 text-white" />
           </div>
-          <h2 className="text-base sm:text-lg font-black text-slate-850">
-            Bảng chỉ số & Thống kê Chỉ tiêu Giao ban
-          </h2>
-          <p className="text-[11px] text-slate-500 leading-normal max-w-3xl">
-            Giao diện tổng hợp dữ liệu sản lượng kỹ thuật y tế chuẩn hóa, đồng bộ so sánh tăng trưởng, 
-            phân tích doanh vụ kĩ thuật dự thu và hỗ trợ điều phối tải lượng giữa các phòng trực thuộc.
-          </p>
+          <div className="flex-1 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-slate-200 tracking-tight uppercase">Thông báo đồng bộ</span>
+              <button 
+                onClick={() => setShowToast(false)}
+                className="text-slate-400 hover:text-white p-0.5 rounded transition cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed font-bold">
+              Ngày đã báo cáo gần nhất là <span className="text-indigo-400 font-extrabold">{formatDateToDDMMYYYY(defaultFullDataDate)}</span>.
+            </p>
+            <p className="text-[10px] text-slate-400 leading-normal">
+              Bộ lọc dữ liệu và chỉ số đã tự động đồng bộ theo ngày này.
+            </p>
+          </div>
         </div>
+      )}
 
-        {/* Dynamic comparison range tag */}
-        {previousStats && (
-          <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-[11px] text-slate-600 shrink-0 self-start md:self-auto">
-            <span className="font-extrabold text-slate-700 block mb-0.5">Khoảng đối chiếu trước:</span>
-            <span className="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">
-              {formatDateToDDMMYYYY(previousStats.startDateStr)}
-            </span>
-            <span className="mx-1.5 font-bold text-slate-400">→</span>
-            <span className="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">
-              {formatDateToDDMMYYYY(previousStats.endDateStr)}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* 2. DYNAMIC CRITERIA SELECTOR DECK (THE FILTERS) */}
+      {/* 1. COMPACT TITLE BANNER & DYNAMIC CRITERIA SELECTOR DECK (MERGED COHESIVELY) */}
       <div className="bg-white border border-slate-200 rounded-xl shadow-3xs overflow-hidden">
-        {/* Filter Accordion Header */}
-        <div 
-          onClick={() => setShowFilters(!showFilters)}
-          className="bg-slate-50 border-b border-slate-100 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-slate-100/70 transition-all select-none"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg border border-indigo-100">
-              <Filter className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-xs font-black text-slate-800 uppercase tracking-tight">Bộ lọc &amp; Cấu hình dữ liệu</h3>
-              <p className="text-[10px] text-slate-400 font-bold leading-normal mt-0.5">
-                Bấm để {showFilters ? 'thu gọn' : 'mở rộng'} cấu hình thời gian &amp; chuyên khoa
-              </p>
+        {/* Unified Card Header */}
+        <div className="px-5 py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-slate-100">
+          <div className="space-y-1.5 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 text-emerald-600 bg-emerald-50 border border-emerald-100 rounded-lg px-2.5 py-0.5 text-[9.5px] font-black tracking-wider uppercase">
+                <Award className="w-3.5 h-3.5 text-emerald-500" />
+                Hệ thống Quản lý Hiệu suất Cận lâm sàng Executive
+              </div>
+              
+              {/* Micro badge indicator when collapsed */}
+              {!showFilters && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="bg-indigo-50 text-indigo-700 text-[9px] font-black tracking-wider uppercase border border-indigo-100 px-2 py-0.5 rounded leading-none">
+                    Từ {formatDateToDDMMYYYY(startDate)} đến {formatDateToDDMMYYYY(endDate)}
+                  </span>
+                  <span className="bg-emerald-50 text-emerald-700 text-[9px] font-bold border border-emerald-100 px-2 py-0.5 rounded leading-none">
+                    {selectedDepartments.includes('all')
+                      ? 'Toàn khoa CLS'
+                      : selectedDepartments.map(k => CATEGORIES.find(c => c.key === k)?.name).join(', ')}
+                  </span>
+                  {selectedProcedure !== 'all' && (
+                    <span className="bg-indigo-50 text-indigo-700 text-[9px] font-bold border border-indigo-100 px-2 py-0.5 rounded leading-none">
+                      Dịch vụ: {procedures.find(p => p.id === selectedProcedure)?.name}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* Micro badge indicator when collapsed */}
-            {!showFilters && (
-              <div className="flex flex-wrap items-center gap-1.5 ml-0 sm:ml-4 mt-1.5 sm:mt-0">
-                <span className="bg-indigo-50 text-indigo-700 text-[9px] font-black tracking-wider uppercase border border-indigo-100 px-2 py-0.5 rounded leading-none">
-                  Từ {formatDateToDDMMYYYY(startDate)} đến {formatDateToDDMMYYYY(endDate)}
+            <h2 className="text-base sm:text-lg font-black text-slate-850">
+              Bảng chỉ số & Thống kê Chỉ tiêu Giao ban
+            </h2>
+            <p className="text-[11px] text-slate-500 leading-normal max-w-3xl">
+              Giao diện tổng hợp dữ liệu sản lượng kỹ thuật y tế chuẩn hóa, đồng bộ so sánh tăng trưởng, 
+              phân tích doanh vụ kĩ thuật dự thu và hỗ trợ điều phối tải lượng giữa các phòng trực thuộc.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0 self-start xl:self-center">
+            {/* Dynamic comparison range tag */}
+            {previousStats && (
+              <div className="bg-slate-50 border border-slate-150 rounded-lg p-2.5 text-[10.5px] text-slate-600 shrink-0">
+                <span className="font-extrabold text-slate-700 block mb-0.5">Khoảng đối chiếu trước:</span>
+                <span className="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">
+                  {formatDateToDDMMYYYY(previousStats.startDateStr)}
                 </span>
-                <span className="bg-emerald-50 text-emerald-700 text-[9px] font-bold border border-emerald-100 px-2 py-0.5 rounded leading-none">
-                  {selectedDepartments.includes('all')
-                    ? 'Toàn khoa CLS'
-                    : selectedDepartments.map(k => CATEGORIES.find(c => c.key === k)?.name).join(', ')}
+                <span className="mx-1.5 font-bold text-slate-400">→</span>
+                <span className="font-mono bg-white px-1 py-0.5 rounded border border-slate-200">
+                  {formatDateToDDMMYYYY(previousStats.endDateStr)}
                 </span>
-                {selectedProcedure !== 'all' && (
-                  <span className="bg-indigo-50 text-indigo-700 text-[9px] font-bold border border-indigo-100 px-2 py-0.5 rounded leading-none">
-                    Dịch vụ: {procedures.find(p => p.id === selectedProcedure)?.name}
-                  </span>
-                )}
               </div>
             )}
-          </div>
 
-          <button
-            type="button"
-            className="self-end sm:self-auto px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-250 text-slate-700 rounded-lg text-[10.5px] font-black transition flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-98"
-          >
-            {showFilters ? (
-              <>
-                <ChevronUp className="w-3.5 h-3.5 text-indigo-600" />
-                Ẩn bộ lọc
-              </>
-            ) : (
-              <>
-                <ChevronDown className="w-3.5 h-3.5 text-indigo-600" />
-                Hiện bộ lọc
-              </>
-            )}
-          </button>
+            {/* Combined Toggle Button */}
+            <button
+              type="button"
+              onClick={() => setShowFilters(!showFilters)}
+              className="px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-250 text-slate-700 rounded-lg text-xs font-black transition flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-98 select-none"
+            >
+              <Filter className="w-3.5 h-3.5 text-indigo-600" />
+              <span>{showFilters ? 'Ẩn bộ lọc' : 'Hiện bộ lọc'}</span>
+              {showFilters ? (
+                <ChevronUp className="w-3.5 h-3.5 text-indigo-500" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-indigo-500" />
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Filters Body */}
         {showFilters && (
-          <div className="p-5 space-y-4 animate-fade-in">
+          <div className="p-5 space-y-4 animate-fade-in bg-slate-50/40 border-b border-slate-100">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
               
               {/* LEFT COLUMN: PERIOD & TIME CONFIGURATION */}

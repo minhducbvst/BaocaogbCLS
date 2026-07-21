@@ -102,6 +102,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'report' | 'meetings' | 'search' | 'personnel' | 'work-reports'>('report');
   const [activeDate, setActiveDate] = useState<string>(getDefaultActiveDate); // Default to today/yesterday based on time of day
   const [selectedMeetingIdProp, setSelectedMeetingIdProp] = useState<string>('');
+  const [latestReportDateWithData, setLatestReportDateWithData] = useState<string | null>(null);
   
   const [adminPassword, setAdminPassword] = useState('');
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(() => {
@@ -140,9 +141,11 @@ export default function App() {
       const departmentsData = data.departments;
       const settingsData = data.settings;
       const proceduresData = data.procedures;
+      const serverLatestReportDate = data.latestReportDateWithData;
 
       // Update state with any successfully fetched data
       if (reportsData !== undefined) setReports(reportsData);
+      if (serverLatestReportDate !== undefined) setLatestReportDateWithData(serverLatestReportDate);
       if (meetingsData !== undefined) setMeetings(meetingsData);
       if (notificationsData !== undefined) setNotifications(notificationsData);
       if (usersData !== undefined) setUsers(usersData);
@@ -1511,7 +1514,11 @@ export default function App() {
         {/* Tab Content Display */}
         <div className="tab-container relative z-20 animate-fade-in duration-200">
           {activeTab === 'dashboard' && (
-            <Dashboard reports={reports} procedures={procedures} />
+            <Dashboard 
+              reports={reports} 
+              procedures={procedures} 
+              latestReportDateWithData={latestReportDateWithData}
+            />
           )}
 
           {activeTab === 'report' && (

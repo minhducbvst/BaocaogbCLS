@@ -627,10 +627,58 @@ app.get("/api/all-data", async (req, res) => {
         }
       }
     }
+
+    // Ensure we ALWAYS include the latest report that actually has data (not all zeroes),
+    // so the frontend has a valid default date to initialize the dashboard with!
+    let latestReportWithData = null;
+    const sortedReportsDesc = [...reports].sort((a, b) => b.date.localeCompare(a.date));
+    for (const rep of sortedReportsDesc) {
+      const hasData = rep.items && rep.items.some((it: any) => (it.bh || 0) > 0 || (it.nd || 0) > 0);
+      if (rep.status === 'approved' && hasData) {
+        latestReportWithData = rep;
+        break;
+      }
+    }
+    if (!latestReportWithData) {
+      for (const rep of sortedReportsDesc) {
+        const hasData = rep.items && rep.items.some((it: any) => (it.bh || 0) > 0 || (it.nd || 0) > 0);
+        if (hasData) {
+          latestReportWithData = rep;
+          break;
+        }
+      }
+    }
+
+    if (latestReportWithData) {
+      if (!filteredReports.some(r => r.date === latestReportWithData.date)) {
+        filteredReports.push(latestReportWithData);
+      }
+    }
+  }
+
+  // Find the latest approved report that has actual data to include explicitly in metadata
+  let latestReportDateWithData = null;
+  const sortedReportsDesc = [...reports].sort((a, b) => b.date.localeCompare(a.date));
+  for (const rep of sortedReportsDesc) {
+    const hasData = rep.items && rep.items.some((it: any) => (it.bh || 0) > 0 || (it.nd || 0) > 0);
+    if (rep.status === 'approved' && hasData) {
+      latestReportDateWithData = rep.date;
+      break;
+    }
+  }
+  if (!latestReportDateWithData) {
+    for (const rep of sortedReportsDesc) {
+      const hasData = rep.items && rep.items.some((it: any) => (it.bh || 0) > 0 || (it.nd || 0) > 0);
+      if (hasData) {
+        latestReportDateWithData = rep.date;
+        break;
+      }
+    }
   }
 
   res.json({
     reports: filteredReports,
+    latestReportDateWithData,
     meetings: meetings,
     notifications: notifications,
     users: serverUsers,
@@ -1032,6 +1080,33 @@ app.get("/api/reports", (req, res) => {
     threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
     const minDateStr = threeMonthsAgo.toISOString().split('T')[0];
     filteredReports = filteredReports.filter(r => r.date >= minDateStr);
+
+    // Ensure we ALWAYS include the latest report that actually has data (not all zeroes),
+    // so the frontend has a valid default date to initialize the dashboard with!
+    let latestReportWithData = null;
+    const sortedReportsDesc = [...reports].sort((a, b) => b.date.localeCompare(a.date));
+    for (const rep of sortedReportsDesc) {
+      const hasData = rep.items && rep.items.some((it: any) => (it.bh || 0) > 0 || (it.nd || 0) > 0);
+      if (rep.status === 'approved' && hasData) {
+        latestReportWithData = rep;
+        break;
+      }
+    }
+    if (!latestReportWithData) {
+      for (const rep of sortedReportsDesc) {
+        const hasData = rep.items && rep.items.some((it: any) => (it.bh || 0) > 0 || (it.nd || 0) > 0);
+        if (hasData) {
+          latestReportWithData = rep;
+          break;
+        }
+      }
+    }
+
+    if (latestReportWithData) {
+      if (!filteredReports.some(r => r.date === latestReportWithData.date)) {
+        filteredReports.push(latestReportWithData);
+      }
+    }
   }
   res.json(filteredReports);
 });
