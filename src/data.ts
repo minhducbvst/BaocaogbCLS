@@ -812,7 +812,71 @@ export const MEETINGS: Meeting[] = [
     secretary: 'BS. Trần Thị Mai',
     attendees: ['BS. Lê Minh Tâm', 'KTV. Nguyễn Văn Hùng', 'BS. Trần Thị Mai', 'BS. Hoàng Đức Toàn', 'KTV. Phạm Lê Vy', 'BS. Thân Trọng Kha'],
     agenda: '1. Đánh giá số liệu tuần 2 tháng 3\n2. Thảo luận các ca bệnh siêu âm khó & quy trình hội chẩn qua ảnh mạng\n3. Hướng dẫn sử dụng thiết bị nội soi thế hệ mới\n4. Triển khai kế hoạch trực tuần tới',
-    notes: '- Số lượng siêu âm tổng quát tăng đột biến ngày 15/03 (144 ca/ngày). Cần bố trí thêm 1 KTV hỗ trợ xoay ca để tránh dồn ứ bệnh nhân.\n- Phòng Xét nghiệm báo cáo máy chạy Sinh hóa hoạt động liên tục, cần bảo dưỡng định kỳ vào cuối tuần này.\n- Nội soi gây mê có xu hướng tăng đột biến, cần kiểm soát kỹ danh mục trang thiết bị, vật tư tiêu hao và quy trình gây mê an toàn.\n- Đôn đốc hoàn thành biên bản giao ban trực tuyến gửi Ban Giám đốc.',
+    notes: `### SỔ TAY GHI CHÉP GIAO BAN NGÀY 15/03/2026
+- **Khối lượng công việc**: Số lượng siêu âm tổng quát tăng đột biến (144 ca/ngày). Cần bố trí thêm 1 KTV hỗ trợ xoay ca để tránh dồn ứ bệnh nhân.
+- **Trang thiết bị & Kiểm chuẩn**: Phòng Xét nghiệm báo cáo máy chạy Sinh hóa hoạt động liên tục, cần bảo dưỡng định kỳ vào thứ Bảy tuần này.
+- **Vật tư & An toàn**: Nội soi gây mê có xu hướng tăng cao, cần kiểm soát kỹ danh mục trang thiết bị, vật tư tiêu hao (Clotest) và quy trình gây mê an toàn.
+- **Chỉ đạo hành chính**: Đôn đốc hoàn thành biên bản giao ban trực tuyến gửi Ban Giám đốc trước 11h30.`,
+    tags: ['⚡ Quan trọng', '📋 Chỉ đạo Trưởng khoa', '⚠️ Sự cố máy móc', '💊 Vật tư y tế', '🔬 Kiểm chuẩn IQC'],
+    importantPoints: [
+      {
+        id: 'ip1',
+        tag: '⚡ Quan trọng',
+        title: 'Tăng cường nhân lực phân luồng Siêu âm sáng',
+        details: 'Bố trí thêm 1 KTV hỗ trợ tiếp đón và trả kết quả để giảm tải khung giờ 09:00 - 11:00.',
+        priority: 'high',
+        status: 'in_progress',
+        assignee: 'KTV. Nguyễn Văn Hùng',
+        deadline: '2026-03-16',
+        createdAt: '2026-03-15T08:15:00Z'
+      },
+      {
+        id: 'ip2',
+        tag: '💊 Vật tư y tế',
+        title: 'Dự trù bổ sung 200 kit Clotest cho phòng Nội soi',
+        details: 'Phòng Nội soi lập phiếu dự trù gửi phòng Dược - Vật tư tiêu hao do số lượng ca soi dạ dày tăng cao.',
+        priority: 'medium',
+        status: 'resolved',
+        assignee: 'BS. Trần Thị Mai',
+        deadline: '2026-03-17',
+        createdAt: '2026-03-15T08:25:00Z'
+      },
+      {
+        id: 'ip3',
+        tag: '🔬 Kiểm chuẩn IQC',
+        title: 'Bảo dưỡng định kỳ máy sinh hóa tự động',
+        details: 'Phối hợp với kỹ sư bảo hành hãng thực hiện cân chuẩn lại hệ thống quang học vào sáng thứ Bảy.',
+        priority: 'high',
+        status: 'pending',
+        assignee: 'BS. Thân Trọng Kha',
+        deadline: '2026-03-21',
+        createdAt: '2026-03-15T08:35:00Z'
+      }
+    ],
+    attachments: [
+      {
+        id: 'att1',
+        name: 'Phieu_Kiem_Chuan_May_Sieu_Am_Q1_2026.pdf',
+        size: 245760,
+        type: 'application/pdf',
+        url: 'https://images.unsplash.com/photo-1579684389782-64d84b5e901d?w=600&auto=format&fit=crop',
+        uploadedAt: '2026-03-15T07:45:00Z',
+        uploadedBy: 'KTV. Nguyễn Văn Hùng',
+        description: 'Biên bản kiểm tra thông số kỹ thuật đầu dò Doppler màu máy Siêu âm số 2.'
+      },
+      {
+        id: 'att2',
+        name: 'Hinh_Anh_Noi_Soi_Ca_Kho_1503.jpg',
+        size: 512000,
+        type: 'image/jpeg',
+        url: 'https://images.unsplash.com/photo-1559757175-5700dde675bc?w=600&auto=format&fit=crop',
+        uploadedAt: '2026-03-15T07:50:00Z',
+        uploadedBy: 'BS. Trần Thị Mai',
+        description: 'Ảnh nội soi tổn thương niêm mạc dạ dày vùng hang vị có xét nghiệm HP dương tính.'
+      }
+    ],
+    selectedReportDates: ['2026-03-15'],
+    clinicalSummary: 'Báo cáo ngày 15/03/2026 ghi nhận tổng 621 lượt khám cận lâm sàng (388 BHYT, 233 Dịch vụ). Trong đó Siêu âm đạt 154 ca (chiếm 24.8%), Xét nghiệm đạt 360 chỉ định (chiếm 58.0%), Nội soi đạt 73 ca (chiếm 11.8%), X-quang đạt 18 ca và Điện tim đạt 16 ca.',
     minutes: `### BIÊN BẢN GIAO BAN KHOA CẬN LÂM SÀNG
 **Thời gian**: 08:00 ngày 15/03/2026
 **Địa điểm**: Phòng hội chẩn khoa Cận lâm sàng
@@ -855,6 +919,23 @@ export const MEETINGS: Meeting[] = [
     secretary: 'KTV. Nguyễn Văn Hùng',
     attendees: ['BS. Lê Minh Tâm', 'KTV. Nguyễn Văn Hùng', 'BS. Hoàng Đức Toàn'],
     agenda: 'Bàn giao ca trực đêm 15/06 và triển khai kế hoạch tiếp nhận đoàn kiểm tra chất lượng bệnh viện.',
+    notes: 'Kiểm tra lại toàn bộ quy trình lưu trữ hồ sơ bệnh án và nhật ký vận hành máy X-quang cao tần. Các bộ phận rà soát lại quy trình chống nhiễm khuẩn.',
+    tags: ['⚡ Quan trọng', '👥 Phân công nhiệm vụ'],
+    importantPoints: [
+      {
+        id: 'ip4',
+        tag: '⚡ Quan trọng',
+        title: 'Hoàn thiện hồ sơ nhật ký vận hành máy X-quang',
+        details: 'Cập nhật đầy đủ chữ ký kíp trực và thông số liều chiếu trong sổ trực.',
+        priority: 'high',
+        status: 'pending',
+        assignee: 'BS. Hoàng Đức Toàn',
+        deadline: '2026-06-16',
+        createdAt: '2026-06-16T07:35:00Z'
+      }
+    ],
+    attachments: [],
+    selectedReportDates: ['2026-03-01'],
     status: 'scheduled'
   }
 ];

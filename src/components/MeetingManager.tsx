@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Meeting, DailyReport, User } from '../types';
+import React, { useState, useEffect, useRef } from 'react';
+import { Meeting, DailyReport, User, MeetingAttachment, MeetingImportantItem } from '../types';
 import { USERS } from '../data';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -8,7 +8,6 @@ import {
   Calendar, 
   MapPin, 
   User as UserIcon, 
-  BookOpen, 
   Sparkles, 
   Cpu, 
   ClipboardCopy, 
@@ -20,22 +19,34 @@ import {
   Trash2,
   Edit,
   ShieldAlert,
-  Lock,
-  Unlock,
   Bold,
   Italic,
   Underline,
-  Heading1,
-  Heading2,
-  Heading3,
   List,
   CheckSquare,
   Image as ImageIcon,
   ChevronDown,
-  Layout,
-  History,
   CheckCircle,
-  X
+  X,
+  Paperclip,
+  Tag,
+  Upload,
+  Eye,
+  Printer,
+  FileDown,
+  BarChart3,
+  Activity,
+  AlertTriangle,
+  FileSpreadsheet,
+  Layers,
+  Save,
+  RefreshCw,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Bookmark,
+  Share2,
+  ArrowLeft
 } from 'lucide-react';
 
 const MarkdownRenderer = ({ content }: { content: string }) => {
@@ -52,9 +63,9 @@ const MarkdownRenderer = ({ content }: { content: string }) => {
         ol: ({ children }) => <ol className="list-decimal pl-4 mb-2.5 space-y-1 text-xs text-slate-700">{children}</ol>,
         li: ({ children }) => <li className="leading-relaxed">{children}</li>,
         blockquote: ({ children }) => <blockquote className="border-l-3 border-indigo-400 bg-slate-50/70 pl-3 py-1.5 my-2.5 text-slate-600 italic rounded-r text-xs">{children}</blockquote>,
-        a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:text-indigo-805 underline font-bold">{children}</a>,
+        a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:text-indigo-800 underline font-bold">{children}</a>,
         img: ({ src, alt }) => (
-          <div className="my-3 space-y-1 bg-slate-50 border border-slate-200 p-1.5 rounded-lg max-w-sm mx-auto shadow-4xs">
+          <div className="my-3 space-y-1 bg-slate-50 border border-slate-200 p-1.5 rounded-lg max-w-sm mx-auto shadow-xs">
             <img referrerPolicy="no-referrer" src={src} alt={alt} className="w-full h-auto rounded max-h-56 object-cover" />
             {alt && <div className="text-[9px] text-slate-500 text-center font-bold italic">{alt}</div>}
           </div>
@@ -66,7 +77,7 @@ const MarkdownRenderer = ({ content }: { content: string }) => {
                 type="checkbox"
                 checked={!!checked}
                 readOnly
-                className="w-3.5 h-3.5 mr-1 rounded border-slate-350 text-indigo-600 focus:ring-0 inline-block align-middle cursor-default"
+                className="w-3.5 h-3.5 mr-1 rounded border-slate-300 text-indigo-600 focus:ring-0 inline-block align-middle cursor-default"
               />
             );
           }
@@ -91,6 +102,55 @@ const getCurrentLocalDateTimeString = () => {
   return `${year}-${month}-${day}T${hours}:${minutes}`;
 };
 
+const PRESET_TAGS = [
+  { label: '⚡ Quan trọng', color: 'bg-amber-100 text-amber-800 border-amber-300' },
+  { label: '🚨 Khẩn cấp', color: 'bg-rose-100 text-rose-800 border-rose-300' },
+  { label: '📋 Chỉ đạo Trưởng khoa', color: 'bg-indigo-100 text-indigo-800 border-indigo-300' },
+  { label: '⚠️ Sự cố máy móc', color: 'bg-orange-100 text-orange-800 border-orange-300' },
+  { label: '💡 Đề xuất cải tiến', color: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+  { label: '💊 Vật tư y tế', color: 'bg-purple-100 text-purple-800 border-purple-300' },
+  { label: '👥 Phân công nhiệm vụ', color: 'bg-blue-100 text-blue-800 border-blue-300' },
+  { label: '🔬 Kiểm chuẩn IQC', color: 'bg-teal-100 text-teal-800 border-teal-300' },
+];
+
+const MEDICAL_IMAGE_PRESETS = [
+  {
+    name: '🖼️ Siêu âm bụng tổng quát',
+    desc: 'Hình ảnh siêu âm gan, lách, thận mặt cắt chuẩn Doppler màu',
+    url: 'https://images.unsplash.com/photo-1579684389782-64d84b5e901d?w=600&auto=format&fit=crop'
+  },
+  {
+    name: '🖼️ Nội soi dạ dày tá tràng',
+    desc: 'Hình ảnh nội soi niêm mạc dạ dày vùng hang vị (CLO Test HP+)',
+    url: 'https://images.unsplash.com/photo-1559757175-5700dde675bc?w=600&auto=format&fit=crop'
+  },
+  {
+    name: '🖼️ Phim X-quang kỹ thuật số',
+    desc: 'Phim X-quang ngực thẳng tiêu chuẩn kỹ thuật số DR',
+    url: 'https://images.unsplash.com/photo-1516549655169-df83a0774514?w=600&auto=format&fit=crop'
+  },
+  {
+    name: '🖼️ Biểu đồ kiểm chuẩn IQC',
+    desc: 'Biểu đồ Levey-Jennings kiểm chuẩn hóa sinh xét nghiệm',
+    url: 'https://images.unsplash.com/photo-1532187863486-abf9dbad1b69?w=600&auto=format&fit=crop'
+  }
+];
+
+const MEDICAL_CHECKLIST_TEMPLATES = [
+  {
+    title: '📋 Kiểm tra máy móc & thiết bị đầu ca',
+    text: `\n### KIỂM TRA ĐẦU CA:\n- [ ] Kiểm tra nguồn điện và hệ thống UPS máy siêu âm\n- [ ] Kiểm tra áp lực hút và bộ dây soi mềm phòng nội soi\n- [ ] Chạy mẫu chứng nội kiểm (IQC) máy sinh hóa\n- [ ] Kiểm tra bóng phát tia và tấm nhận ảnh X-quang DR\n`
+  },
+  {
+    title: '🏥 Quy trình an toàn người bệnh & nhiễm khuẩn',
+    text: `\n### AN TOÀN & CHỐNG NHIỄM KHUẨN:\n- [ ] Khử khuẩn mức độ cao dây soi mềm đúng thời gian ngâm quy định\n- [ ] Khảo sát tiền mê & dị ứng thuốc cản quang/gây mê\n- [ ] Đối chiếu thông tin 3 đúng (Đúng người - Đúng chỉ định - Đúng vị trí)\n`
+  },
+  {
+    title: '📦 Dự trù vật tư tiêu hao & thuốc thử',
+    text: `\n### DỰ TRÙ VẬT TƯ TIÊU HAO:\n- [ ] Bổ sung gel siêu âm & giấy in nhiệt kết quả\n- [ ] Dự trù kit thử Clotest và kìm sinh thiết nội soi\n- [ ] Kiểm tra hạn dùng hóa chất xét nghiệm huyết học và sinh hóa\n`
+  }
+];
+
 interface MeetingManagerProps {
   meetings: Meeting[];
   reports: DailyReport[];
@@ -106,1163 +166,1933 @@ export default function MeetingManager({
   reports,
   currentUser,
   onSaveMeeting,
-  onGenerateAIExtract,
   onDeleteMeeting,
   selectedMeetingIdProp
 }: MeetingManagerProps) {
   const [selectedMeetingId, setSelectedMeetingId] = useState<string>(selectedMeetingIdProp || meetings[0]?.id || '');
+  const [mobileView, setMobileView] = useState<'list' | 'detail'>(selectedMeetingIdProp ? 'detail' : 'list');
   const [isCreating, setIsCreating] = useState(false);
   const [isGeneratingAI, setIsGeneratingAI] = useState(false);
+  const [isSummarizingReports, setIsSummarizingReports] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
+
+  // Active sub-navigation tab inside Meeting Details
+  const [mainTab, setMainTab] = useState<'notes' | 'reports_summary' | 'minutes'>('notes');
 
   // RBAC permissions variables
   const [isEditingDetails, setIsEditingDetails] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [isNotesFocused, setIsNotesFocused] = useState(false);
-  const [prevSelectedMeetingId, setPrevSelectedMeetingId] = useState<string>('');
 
-  // New/Edit meeting form states
-  const [newTitle, setNewTitle] = useState('');
-  const [newDateTime, setNewDateTime] = useState(getCurrentLocalDateTimeString());
-  const [newVenue, setNewVenue] = useState('');
-  const [newChair, setNewChair] = useState(currentUser.name);
-  const [newSecretary, setNewSecretary] = useState(USERS.find(u => u.name !== currentUser.name)?.name || '');
-  const [newAgenda, setNewAgenda] = useState('');
-  const [newStatus, setNewStatus] = useState<'scheduled' | 'ongoing' | 'completed' | 'cancelled'>('scheduled');
-
-  // Rich-editor states
+  // Digital Notes state
   const [notesText, setNotesText] = useState('');
-  const [editorTab, setEditorTab] = useState<'soanthao' | 'xemtruoc'>('soanthao');
-  const [showImagePresets, setShowImagePresets] = useState(false);
-  const [showTemplateMenu, setShowTemplateMenu] = useState(false);
   const [notesSavedSuccess, setNotesSavedSuccess] = useState(false);
+  const [editorTab, setEditorTab] = useState<'soanthao' | 'xemtruoc'>('soanthao');
+  const [showTemplateMenu, setShowTemplateMenu] = useState(false);
+  const [showImagePresets, setShowImagePresets] = useState(false);
 
-  // Load the first available meeting if none selected, or when prop overrides it, or if selected meeting is deleted
+  // Tags & Important points state
+  const [meetingTags, setMeetingTags] = useState<string[]>([]);
+  const [importantItems, setImportantItems] = useState<MeetingImportantItem[]>([]);
+  const [isAddingItem, setIsAddingItem] = useState(false);
+  const [newItemTag, setNewItemTag] = useState(PRESET_TAGS[0].label);
+  const [newItemTitle, setNewItemTitle] = useState('');
+  const [newItemDetails, setNewItemDetails] = useState('');
+  const [newItemPriority, setNewItemPriority] = useState<'high' | 'medium' | 'normal'>('high');
+  const [newItemAssignee, setNewItemAssignee] = useState('');
+  const [newItemDeadline, setNewItemDeadline] = useState('');
+  const [tagFilter, setTagFilter] = useState<string>('all');
+
+  // Attachments state
+  const [attachments, setAttachments] = useState<MeetingAttachment[]>([]);
+  const [previewAttachment, setPreviewAttachment] = useState<MeetingAttachment | null>(null);
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Clinical Report Summarizer state
+  const [selectedReportDates, setSelectedReportDates] = useState<string[]>([]);
+  const [clinicalSummaryText, setClinicalSummaryText] = useState<string>('');
+  const [summaryStats, setSummaryStats] = useState<any>(null);
+  const [customSummaryPrompt, setCustomSummaryPrompt] = useState<string>('');
+
+  // AI Meeting Minutes state
+  const [minutesDraftText, setMinutesDraftText] = useState<string>('');
+  const [minutesViewMode, setMinutesViewMode] = useState<'preview' | 'edit'>('preview');
+
+  // Search & Filter meetings
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'scheduled' | 'completed'>('all');
+
+  // Form states for creating / editing meeting metadata
+  const [formTitle, setFormTitle] = useState('');
+  const [formDateTime, setFormDateTime] = useState('');
+  const [formVenue, setFormVenue] = useState('Phòng hội chẩn khoa Cận lâm sàng');
+  const [formChairperson, setFormChairperson] = useState('BS. Lê Minh Tâm');
+  const [formSecretary, setFormSecretary] = useState('BS. Trần Thị Mai');
+  const [formAttendees, setFormAttendees] = useState<string[]>(['BS. Lê Minh Tâm', 'BS. Trần Thị Mai']);
+  const [formAgenda, setFormAgenda] = useState('');
+
+  const activeMeeting = meetings.find(m => m.id === selectedMeetingId) || meetings[0];
+
+  // RBAC Permission calculation
+  const getPermissions = () => {
+    const isAdmin = currentUser.role === 'admin';
+    const isDoctor = currentUser.role === 'truongKhoa' || currentUser.role === 'phoKhoa' || currentUser.role === 'general';
+    const isMeetingCreator = activeMeeting?.createdBy === currentUser.id;
+    const isChairperson = activeMeeting?.chairperson === currentUser.name;
+    const isSecretary = activeMeeting?.secretary === currentUser.name;
+
+    const canEditDetails = isAdmin || isMeetingCreator || isChairperson;
+    const canDeleteMeeting = isAdmin || isMeetingCreator;
+    const canSaveNotes = true; // All authenticated medical staff can take notes
+    const canApproveMinutes = isAdmin || isChairperson || currentUser.role === 'truongKhoa';
+
+    return {
+      canEditDetails,
+      canDeleteMeeting,
+      canSaveNotes,
+      canApproveMinutes,
+      isCreator: isMeetingCreator,
+      isChairperson,
+      isSecretary
+    };
+  };
+
+  const perms = getPermissions();
+
+  // Synchronize selectedMeetingIdProp on navigation from Search
   useEffect(() => {
     if (selectedMeetingIdProp) {
       setSelectedMeetingId(selectedMeetingIdProp);
-    } else if (meetings.length > 0) {
-      const exists = meetings.some(m => m.id === selectedMeetingId);
-      if (!selectedMeetingId || !exists) {
-        setSelectedMeetingId(meetings[0].id);
-      }
-    } else {
-      setSelectedMeetingId('');
+      setMobileView('detail');
     }
-  }, [meetings, selectedMeetingId, selectedMeetingIdProp]);
+  }, [selectedMeetingIdProp]);
 
-  const activeMeeting = meetings.find(m => m.id === selectedMeetingId);
-
-  // Sync edit details states when active meeting changes
+  // Synchronize state when activeMeeting changes
   useEffect(() => {
     if (activeMeeting) {
-      const idSwitched = activeMeeting.id !== prevSelectedMeetingId;
-      if (idSwitched) {
-        setPrevSelectedMeetingId(activeMeeting.id);
-        setIsEditingDetails(false);
-      }
+      setNotesText(activeMeeting.notes || '');
+      setMeetingTags(activeMeeting.tags || []);
+      setImportantItems(activeMeeting.importantPoints || []);
+      setAttachments(activeMeeting.attachments || []);
+      setSelectedReportDates(
+        activeMeeting.selectedReportDates && activeMeeting.selectedReportDates.length > 0
+          ? activeMeeting.selectedReportDates
+          : reports[0] ? [reports[0].date] : []
+      );
+      setClinicalSummaryText(activeMeeting.clinicalSummary || '');
+      setMinutesDraftText(activeMeeting.minutesDraft || activeMeeting.minutes || '');
 
-      if (idSwitched || !isEditingDetails) {
-        setNewTitle(activeMeeting.title);
-        setNewDateTime(activeMeeting.dateTime);
-        setNewVenue(activeMeeting.venue);
-        setNewChair(activeMeeting.chairperson);
-        setNewSecretary(activeMeeting.secretary);
-        setNewAgenda(activeMeeting.agenda);
-        setNewStatus(activeMeeting.status);
-      }
-
-      if (idSwitched || !isNotesFocused) {
-        setNotesText(activeMeeting.notes || '');
-      }
+      setFormTitle(activeMeeting.title);
+      setFormDateTime(activeMeeting.dateTime);
+      setFormVenue(activeMeeting.venue);
+      setFormChairperson(activeMeeting.chairperson);
+      setFormSecretary(activeMeeting.secretary);
+      setFormAttendees(activeMeeting.attendees || []);
+      setFormAgenda(activeMeeting.agenda);
     }
-  }, [selectedMeetingId, activeMeeting, isEditingDetails, isNotesFocused, prevSelectedMeetingId]);
+  }, [activeMeeting?.id]);
 
-  // Permission calculation logic (RBAC)
-  const getMeetingPermissions = (meet: Meeting) => {
-    if (currentUser.role === 'admin' || currentUser.role === 'truongKhoa') {
-      return {
-        canEditDetails: true,
-        canDelete: true,
-        canSaveNotes: true,
-        label: currentUser.role === 'admin' ? 'Quản trị viên' : 'Trưởng Khoa',
-        color: 'bg-indigo-50 border-indigo-200 text-indigo-700'
-      };
-    }
-
-    const isChair = meet.chairperson === currentUser.name;
-    const isSec = meet.secretary === currentUser.name;
-    const isCreator = meet.createdBy === currentUser.id;
-
-    if (isCreator) {
-      return {
-        canEditDetails: true,
-        canDelete: true,
-        canSaveNotes: true,
-        label: 'Người tạo cuộc họp',
-        color: 'bg-emerald-50 border-emerald-200 text-emerald-700'
-      };
-    }
-
-    if (isChair) {
-      return {
-        canEditDetails: true,
-        canDelete: false,
-        canSaveNotes: true,
-        label: 'Chủ trì cuộc họp',
-        color: 'bg-amber-50 border-amber-200 text-amber-700'
-      };
-    }
-
-    if (isSec) {
-      return {
-        canEditDetails: true,
-        canDelete: false,
-        canSaveNotes: true,
-        label: 'Thư ký cuộc họp',
-        color: 'bg-cyan-50 border-cyan-200 text-cyan-700'
-      };
-    }
-
-    return {
-      canEditDetails: true,
-      canDelete: false,
-      canSaveNotes: true,
-      label: 'Bác sĩ chuyên khoa',
-      color: 'bg-indigo-50 border-indigo-200 text-indigo-700'
-    };
-  };
-
-  const perms = activeMeeting ? getMeetingPermissions(activeMeeting) : {
-    canEditDetails: false,
-    canDelete: false,
-    canSaveNotes: false,
-    label: 'Chưa chọn cuộc họp',
-    color: 'bg-slate-100 text-slate-500'
-  };
-
-  const handleCreateMeeting = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTitle || !newDateTime || !newVenue) return;
-
-    const newMeeting: Omit<Meeting, 'id'> = {
-      title: newTitle,
-      dateTime: newDateTime,
-      venue: newVenue,
-      chairperson: newChair,
-      secretary: newSecretary || USERS.find(u => u.id !== currentUser.id)?.name || "BS. Trần Thị Mai",
-      attendees: USERS.map(u => u.name),
-      agenda: newAgenda || "- Báo cáo số liệu chuyên môn\n- Thảo luận giao ban chuyên ngành",
-      notes: '',
-      minutes: '',
-      status: 'scheduled',
-      createdBy: currentUser.id
-    };
-
-    await onSaveMeeting(newMeeting as Meeting);
-    
-    // Reset inputs
-    setNewTitle('');
-    setNewDateTime('');
-    setNewVenue('');
-    setNewAgenda('');
-    setIsCreating(false);
-  };
-
-  const handleUpdateMeetingDetails = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeMeeting || !perms.canEditDetails) return;
-
-    const updated: Meeting = {
-      ...activeMeeting,
-      title: newTitle,
-      dateTime: newDateTime,
-      venue: newVenue,
-      chairperson: newChair,
-      secretary: newSecretary,
-      agenda: newAgenda,
-      status: newStatus
-    };
-
-    await onSaveMeeting(updated);
-    setIsEditingDetails(false);
-  };
-
-  const handleSaveNotesOnly = async () => {
-    if (!activeMeeting) return;
-    const updated: Meeting = {
-      ...activeMeeting,
-      notes: notesText
-    };
-    await onSaveMeeting(updated);
-    setNotesSavedSuccess(true);
-    setTimeout(() => {
-      setNotesSavedSuccess(false);
-    }, 1500);
-  };
-
-  const handleDeleteActiveMeeting = async () => {
-    if (!activeMeeting || !perms.canDelete) return;
-    const remainingMeetings = meetings.filter(m => m.id !== activeMeeting.id);
-    const nextSelectId = remainingMeetings[0]?.id || '';
-    
-    await onDeleteMeeting(activeMeeting.id);
-    setShowDeleteConfirm(false);
-    setSelectedMeetingId(nextSelectId);
-  };
-
-  // Cursor formatting helper for Rich Digital Editor
-  const insertFormat = (prefix: string, suffix: string = '') => {
+  // Insert markdown format into notes
+  const insertFormat = (before: string, after: string = '') => {
     const textarea = document.getElementById('digital-notes-textarea') as HTMLTextAreaElement;
-    if (!textarea) {
-      setNotesText(prev => prev + prefix + suffix);
-      return;
-    }
+    if (!textarea) return;
 
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
-    const text = textarea.value;
-    const selected = text.substring(start, end);
-    const replacement = prefix + (selected || "Văn bản") + suffix;
-    
-    const newValue = text.substring(0, start) + replacement + text.substring(end);
-    setNotesText(newValue);
-    
+    const previousText = textarea.value;
+    const selected = previousText.substring(start, end);
+    const newText = previousText.substring(0, start) + before + selected + after + previousText.substring(end);
+
+    setNotesText(newText);
     setTimeout(() => {
       textarea.focus();
-      textarea.setSelectionRange(start + prefix.length, start + prefix.length + (selected || "Văn bản").length);
+      textarea.setSelectionRange(start + before.length, end + before.length);
     }, 50);
   };
 
-  // Keyboard shortcut listener and checklist automation for Rich Editor
+  // Keyboard shortcut helper
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-    const isShortcut = isMac ? e.metaKey : e.ctrlKey;
-
-    if (isShortcut) {
-      if (e.key.toLowerCase() === 'b') {
-        e.preventDefault();
-        insertFormat('**', '**');
-      } else if (e.key.toLowerCase() === 'i') {
-        e.preventDefault();
-        insertFormat('*', '*');
-      } else if (e.key.toLowerCase() === 'u') {
-        e.preventDefault();
-        insertFormat('<u>', '</u>');
-      } else if (e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        handleSaveNotesOnly();
-      }
-    } else if (e.key === 'Enter') {
-      const textarea = e.currentTarget;
-      const start = textarea.selectionStart;
-      const text = textarea.value;
-      
-      // Find the start of the current line
-      let lineStart = text.lastIndexOf('\n', start - 1);
-      if (lineStart === -1) lineStart = 0;
-      else lineStart += 1;
-      
-      const currentLine = text.substring(lineStart, start);
-      
-      // Matchers for checklist and bullet items
-      const checklistMatch = currentLine.match(/^(\s*-\s*\[[ x]\]\s+)/i);
-      const bulletMatch = currentLine.match(/^(\s*-\s+)/);
-      
-      if (checklistMatch) {
-        const itemContent = currentLine.substring(checklistMatch[1].length).trim();
-        if (itemContent === '') {
-          // If empty checklist item, erase it (exit checklist mode)
-          e.preventDefault();
-          const newValue = text.substring(0, lineStart) + '\n' + text.substring(start);
-          setNotesText(newValue);
-          setTimeout(() => {
-            textarea.focus();
-            textarea.setSelectionRange(lineStart + 1, lineStart + 1);
-          }, 10);
-        } else {
-          // Continue checklist on Enter
-          e.preventDefault();
-          const prefix = '\n- [ ] ';
-          const newValue = text.substring(0, start) + prefix + text.substring(start);
-          setNotesText(newValue);
-          setTimeout(() => {
-            textarea.focus();
-            textarea.setSelectionRange(start + prefix.length, start + prefix.length);
-          }, 10);
-        }
-      } else if (bulletMatch) {
-        const itemContent = currentLine.substring(bulletMatch[1].length).trim();
-        if (itemContent === '') {
-          // If empty bullet, erase it (exit bullet mode)
-          e.preventDefault();
-          const newValue = text.substring(0, lineStart) + '\n' + text.substring(start);
-          setNotesText(newValue);
-          setTimeout(() => {
-            textarea.focus();
-            textarea.setSelectionRange(lineStart + 1, lineStart + 1);
-          }, 10);
-        } else {
-          // Continue bullet list
-          e.preventDefault();
-          const prefix = '\n- ';
-          const newValue = text.substring(0, start) + prefix + text.substring(start);
-          setNotesText(newValue);
-          setTimeout(() => {
-            textarea.focus();
-            textarea.setSelectionRange(start + prefix.length, start + prefix.length);
-          }, 10);
-        }
-      }
+    if ((e.ctrlKey || e.metaKey) && e.key === 'b') {
+      e.preventDefault();
+      insertFormat('**', '**');
+    } else if ((e.ctrlKey || e.metaKey) && e.key === 'i') {
+      e.preventDefault();
+      insertFormat('*', '*');
+    } else if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      e.preventDefault();
+      handleSaveAllNotes();
     }
   };
 
-  // Clinical presets templates
-  const medicalChecklistTemplates = [
-    {
-      title: '📋 Kiểm tra máy Siêu âm (IQC)',
-      text: `### KPI KIỂM CHUẨN SIÊU ÂM ĐẦU NGÀY\n- [ ] Kiểm tra nguồn điện và hệ thống lưu điện (UPS).\n- [ ] Độc lập nội kiểm chất lượng đầu dò cơ xương khớp.\n- [ ] Khử khuẩn bề mặt thân máy và dây cáp đầu dò.\n- [ ] Vệ sinh bụi màng lọc gió tủ máy định kỳ.\n- [ ] Đồng bộ hình ảnh lên PACS bệnh viện thông suốt.`
-    },
-    {
-      title: '📋 Dự trù Vật tư Nội soi',
-      text: `### DỰ TRÙ VẬT TƯ TIÊU HAO PHÒNG NỘI SOI\n- [ ] Bộ kẹp sinh thiết dùng một lần (Biopsy Forceps): 30 chiếc.\n- [ ] Thuốc thử Clotest chẩn đoán H.pylori: 50 ống.\n- [ ] Dung dịch sát khuẩn dây soi chuyên dụng (Cidex OPA): 2 can.\n- [ ] Kính bảo hộ & áo choàng dùng 1 lần cho kíp soi dạ dày.`
-    },
-    {
-      title: '📋 Kiểm chuẩn Máy Xét nghiệm',
-      text: `### QUY TRÌNH KIỂM CHUẨN XÉT NGHIỆM ĐẦU TRỰC\n- [ ] Chạy mẫu nội kiểm (IQC) 3 cấp độ đối với máy huyết học.\n- [ ] Đối chiếu mẫu ngoại kiểm (EQAS) máy sinh hóa định kỳ tháng.\n- [ ] Kiểm tra nhiệt độ tủ mát bảo quản hóa chất (đạt 2-8 độ C).\n- [ ] Ghi chép nhật trình máy ly tâm phòng vi sinh.`
-    },
-    {
-      title: '📋 Khắc phục an toàn bức xạ X-quang',
-      text: `### AN TOÀN BỨC XẠ & THIẾT BỊ X-QUANG\n- [ ] Kiểm tra đèn tín hiệu cảnh báo bức xạ trước cửa phòng CT-scan.\n- [ ] Trang bị đầy đủ áo chì, yếm chì đỡ tuyến giáp cho kíp trực.\n- [ ] Đôn đốc KTV đo liều kế cá nhân định kỳ hàng quý.\n- [ ] Hướng dẫn an toàn bảo hiểm bức xạ chụp X-quang cho bệnh nhi.`
-    }
-  ];
-
-  // Clinical preset images
-  const medicalImagePresets = [
-    {
-      name: '🖼️ CT-Scan Lồng Ngực',
-      desc: 'Hình ảnh cắt lớp vi tính phân giải cao',
-      url: 'https://images.unsplash.com/photo-1559757175-5700dde675bc?w=600&auto=format&fit=crop'
-    },
-    {
-      name: '🖼️ Siêu Âm Tim Màu',
-      desc: 'Khoang tim 4 buồng Doppler màu',
-      url: 'https://images.unsplash.com/photo-1579684389782-64d84b5e901d?w=600&auto=format&fit=crop'
-    },
-    {
-      name: '🖼️ Máy Chụp X-Quang Kỹ Thuật Số',
-      desc: 'Thiết bị chụp X-quang thế hệ mới nhất',
-      url: 'https://images.unsplash.com/photo-1616012480717-fd9867059ca0?w=600&auto=format&fit=crop'
-    },
-    {
-      name: '🖼️ Phòng Xét Nghiệm Vi Sinh',
-      desc: 'Kính hiển vi chụp tế bào học sinh thiết',
-      url: 'https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?w=600&auto=format&fit=crop'
-    }
-  ];
-
-  const triggerAIGenerate = async () => {
-    if (!activeMeeting) return;
-    setIsGeneratingAI(true);
-    
+  // Save notes, tags, important points, attachments
+  const handleSaveAllNotes = async () => {
+    if (!activeMeeting || !perms.canSaveNotes) return;
     try {
-      const meetingDateOnly = activeMeeting.dateTime.split('T')[0];
-      const matchReport = reports.find(r => r.date === meetingDateOnly);
+      const updated: Meeting = {
+        ...activeMeeting,
+        notes: notesText,
+        tags: meetingTags,
+        importantPoints: importantItems,
+        attachments: attachments,
+        selectedReportDates: selectedReportDates,
+        clinicalSummary: clinicalSummaryText,
+        minutesDraft: minutesDraftText,
+        minutes: minutesDraftText || activeMeeting.minutes
+      };
+      await onSaveMeeting(updated);
+      setNotesSavedSuccess(true);
+      setTimeout(() => setNotesSavedSuccess(false), 2500);
+    } catch (e) {
+      console.error('Error saving notes:', e);
+    }
+  };
 
-      let dateMetrics = undefined;
-      if (matchReport) {
-        let totalBh = 0;
-        let totalNd = 0;
-        let sieuAmCount = 0;
-        let noiSoiCount = 0;
-        let xQuangCount = 0;
-        let dienTimCount = 0;
-        let xetNghiemCount = 0;
+  // Tag Management
+  const handleToggleTag = (tagLabel: string) => {
+    if (meetingTags.includes(tagLabel)) {
+      setMeetingTags(meetingTags.filter(t => t !== tagLabel));
+    } else {
+      setMeetingTags([...meetingTags, tagLabel]);
+    }
+  };
 
-        matchReport.items.forEach(item => {
-          totalBh += item.bh;
-          totalNd += item.nd;
-          const sum = item.bh + item.nd;
-          if (item.category === 'sieuAm') sieuAmCount += sum;
-          if (item.category === 'noiSoi') noiSoiCount += sum;
-          if (item.category === 'xQuang') xQuangCount += sum;
-          if (item.category === 'dienTimLHN') dienTimCount += sum;
-          if (item.category === 'xetNghiem') xetNghiemCount += sum;
-        });
+  // Add Important Point
+  const handleAddImportantItem = () => {
+    if (!newItemTitle.trim()) return;
+    const newItem: MeetingImportantItem = {
+      id: 'ip_' + Date.now(),
+      tag: newItemTag,
+      title: newItemTitle.trim(),
+      details: newItemDetails.trim() || undefined,
+      priority: newItemPriority,
+      status: 'pending',
+      assignee: newItemAssignee.trim() || undefined,
+      deadline: newItemDeadline || undefined,
+      createdAt: new Date().toISOString()
+    };
 
-        dateMetrics = {
-          date: meetingDateOnly,
-          totalBh,
-          totalNd,
-          sieuAmText: `${sieuAmCount} ca (${matchReport.items.find(i=>i.id==='sieuAm_tongquat')?.bh || 0} ca siêu âm tổng quát)`,
-          noiSoiText: `${noiSoiCount} ca (${matchReport.items.find(i=>i.id==='noiSoi_daDay')?.bh || 0} nội soi dạ dày)`,
-          xQuangText: `${xQuangCount} ca`,
-          dienTimText: `${dienTimCount} ca`,
-          xetNghiemText: `${xetNghiemCount} lượt xét nghiệm Sinh hóa & Huyết học`
-        };
+    const updatedItems = [newItem, ...importantItems];
+    setImportantItems(updatedItems);
+    if (!meetingTags.includes(newItemTag)) {
+      setMeetingTags([...meetingTags, newItemTag]);
+    }
+
+    // Reset modal inputs
+    setNewItemTitle('');
+    setNewItemDetails('');
+    setNewItemAssignee('');
+    setNewItemDeadline('');
+    setIsAddingItem(false);
+  };
+
+  const handleToggleItemStatus = (itemId: string) => {
+    const updated = importantItems.map(item => {
+      if (item.id === itemId) {
+        const nextStatus: 'pending' | 'in_progress' | 'resolved' = 
+          item.status === 'pending' ? 'in_progress' : item.status === 'in_progress' ? 'resolved' : 'pending';
+        return { ...item, status: nextStatus };
       }
+      return item;
+    });
+    setImportantItems(updated);
+  };
 
-      await onGenerateAIExtract(activeMeeting.id, notesText, dateMetrics);
+  const handleDeleteItem = (itemId: string) => {
+    setImportantItems(importantItems.filter(item => item.id !== itemId));
+  };
+
+  const handleInsertItemToNotes = (item: MeetingImportantItem) => {
+    const textToInsert = `\n- **[${item.tag}]** ${item.title}${item.details ? ` (${item.details})` : ''}${item.assignee ? ` - Phụ trách: ${item.assignee}` : ''}\n`;
+    setNotesText(prev => prev + textToInsert);
+  };
+
+  // File Attachment Upload Handler
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    setIsUploadingFile(true);
+    const file = files[0];
+    const reader = new FileReader();
+
+    reader.onload = (event) => {
+      const url = event.target?.result as string;
+      const newAttachment: MeetingAttachment = {
+        id: 'att_' + Date.now(),
+        name: file.name,
+        size: file.size,
+        type: file.type || 'application/octet-stream',
+        url: url,
+        uploadedAt: new Date().toISOString(),
+        uploadedBy: currentUser.name,
+        description: file.type.startsWith('image/') ? 'Hình ảnh lâm sàng đính kèm' : 'Tài liệu báo cáo chuyên môn'
+      };
+
+      setAttachments(prev => [newAttachment, ...prev]);
+      setIsUploadingFile(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    };
+
+    reader.onerror = () => {
+      setIsUploadingFile(false);
+      alert('Không thể đọc tệp tin. Vui lòng thử lại.');
+    };
+
+    if (file.type.startsWith('image/')) {
+      reader.readAsDataURL(file);
+    } else {
+      // For PDF/docs, read as dataURL to simulate stored file preview
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleDeleteAttachment = (attId: string) => {
+    setAttachments(attachments.filter(a => a.id !== attId));
+  };
+
+  const handleInsertAttachmentLink = (att: MeetingAttachment) => {
+    if (att.type.startsWith('image/')) {
+      insertFormat(`\n![${att.name}](${att.url})\n_${att.description || att.name}_\n`, '');
+    } else {
+      insertFormat(`\n📎 [Tài liệu đính kèm: ${att.name}](${att.url})\n`, '');
+    }
+  };
+
+  // Clinical Report Summarization Action
+  const handleTriggerSummarizeReports = async () => {
+    if (selectedReportDates.length === 0) {
+      alert('Vui lòng chọn ít nhất một ngày báo cáo để tóm tắt.');
+      return;
+    }
+
+    setIsSummarizingReports(true);
+    try {
+      const res = await fetch('/api/gemini/summarize-reports', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reportDates: selectedReportDates,
+          customInstructions: customSummaryPrompt
+        })
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        setClinicalSummaryText(data.summary);
+        if (data.stats) setSummaryStats(data.stats);
+        
+        // Auto update meeting state
+        if (activeMeeting) {
+          const updated: Meeting = {
+            ...activeMeeting,
+            selectedReportDates: selectedReportDates,
+            clinicalSummary: data.summary
+          };
+          await onSaveMeeting(updated);
+        }
+      } else {
+        throw new Error('Sự cố tóm tắt báo cáo.');
+      }
     } catch (err) {
       console.error(err);
+      alert('Không thể kết nối AI để tóm tắt báo cáo chuyên môn. Vui lòng thử lại.');
+    } finally {
+      setIsSummarizingReports(false);
+    }
+  };
+
+  const handleInsertSummaryToNotes = () => {
+    if (!clinicalSummaryText) return;
+    setNotesText(prev => prev + '\n\n' + clinicalSummaryText);
+    setMainTab('notes');
+  };
+
+  // AI Meeting Minutes Generation Action
+  const handleTriggerGenerateMinutes = async () => {
+    if (!activeMeeting) return;
+    setIsGeneratingAI(true);
+
+    try {
+      const res = await fetch('/api/gemini/generate-minutes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          meetingId: activeMeeting.id,
+          notes: notesText,
+          tags: meetingTags,
+          importantPoints: importantItems,
+          attachments: attachments,
+          selectedReportDates: selectedReportDates,
+          clinicalSummary: clinicalSummaryText
+        })
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        setMinutesDraftText(data.minutes);
+        setMainTab('minutes');
+
+        const updated: Meeting = {
+          ...activeMeeting,
+          notes: notesText,
+          tags: meetingTags,
+          importantPoints: importantItems,
+          attachments: attachments,
+          selectedReportDates: selectedReportDates,
+          clinicalSummary: clinicalSummaryText,
+          minutes: data.minutes,
+          minutesDraft: data.minutes,
+          status: 'completed'
+        };
+        await onSaveMeeting(updated);
+      } else {
+        throw new Error('Lỗi tạo biên bản AI.');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Không thể tạo biên bản AI. Vui lòng thử lại trong giây lát.');
     } finally {
       setIsGeneratingAI(false);
     }
   };
 
-  const copyMinutesToClipboard = () => {
-    if (!activeMeeting || !activeMeeting.minutes) return;
-    navigator.clipboard.writeText(activeMeeting.minutes);
+  // Copy helpers
+  const handleCopyMinutes = () => {
+    navigator.clipboard.writeText(minutesDraftText || activeMeeting?.minutes || '');
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 font-sans">
-      
-      {/* Left Column: Meetings List & Schedulers - High Density */}
-      <div className="space-y-4">
-        
-        {/* Creation or selection card */}
-        <div className="bg-white p-3.5 rounded-lg border border-slate-200/80 shadow-xs space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-indigo-600" />
-              Lịch giao ban khoa
-            </h3>
-            {!isCreating && (
-              <button
-                onClick={() => {
-                  setNewTitle('');
-                  setNewDateTime(getCurrentLocalDateTimeString());
-                  setNewVenue('');
-                  setNewAgenda('');
-                  setIsCreating(true);
-                }}
-                className="text-[11px] font-extrabold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                Lên lịch họp
-              </button>
-            )}
-          </div>
+  const handleCopySummary = () => {
+    navigator.clipboard.writeText(clinicalSummaryText);
+    setCopiedSummary(true);
+    setTimeout(() => setCopiedSummary(false), 2000);
+  };
 
-          {isCreating ? (
-            <form onSubmit={handleCreateMeeting} className="space-y-2.5 border-t border-slate-150 pt-2.5">
-              <div>
-                <label className="block text-[9px] font-extrabold text-slate-500 uppercase tracking-wider">Tiêu đề cuộc họp</label>
+  // Export to Word document
+  const handleExportWord = () => {
+    const content = minutesDraftText || activeMeeting?.minutes || '';
+    const header = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+    <head><meta charset='utf-8'><title>${activeMeeting?.title}</title>
+    <style>body{font-family:Arial,sans-serif;line-height:1.6;} h1,h2,h3{color:#1e293b;}</style></head><body>`;
+    const footer = '</body></html>';
+    const sourceHTML = header + `<div style="white-space: pre-wrap;">${content.replace(/###/g, '<h3>').replace(/##/g, '<h2>').replace(/#/g, '<h1>')}</div>` + footer;
+
+    const blob = new Blob(['\ufeff', sourceHTML], {
+      type: 'application/msword'
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Bien_Ban_Giao_Ban_${activeMeeting?.dateTime.split('T')[0]}.doc`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  // Print Minutes
+  const handlePrintMinutes = () => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) return;
+    const content = minutesDraftText || activeMeeting?.minutes || '';
+    printWindow.document.write(`
+      <html>
+        <head>
+          <title>${activeMeeting?.title} - In Biên Bản</title>
+          <style>
+            body { font-family: 'Times New Roman', Times, serif; padding: 40px; line-height: 1.6; color: #111; }
+            h1, h2, h3 { text-align: center; margin-bottom: 5px; }
+            .header-gov { text-align: center; margin-bottom: 25px; border-bottom: 2px solid #333; padding-bottom: 15px; }
+            .content { white-space: pre-wrap; font-size: 14pt; }
+            .signatures { margin-top: 50px; display: flex; justify-content: space-between; text-align: center; font-weight: bold; }
+          </style>
+        </head>
+        <body>
+          <div class="header-gov">
+            <h3>BỆNH VIỆN ĐA KHOA - KHOA CẬN LÂM SÀNG</h3>
+            <p><strong>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM<br/>Độc lập - Tự do - Hạnh phúc</strong></p>
+          </div>
+          <div class="content">${content}</div>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+    printWindow.focus();
+    setTimeout(() => {
+      printWindow.print();
+      printWindow.close();
+    }, 500);
+  };
+
+  // Create new meeting handler
+  const handleCreateMeeting = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const newMeeting: Meeting = {
+      id: 'm_' + Date.now(),
+      title: formTitle || 'Giao ban chuyên môn khoa Cận lâm sàng',
+      dateTime: formDateTime || getCurrentLocalDateTimeString(),
+      venue: formVenue,
+      chairperson: formChairperson,
+      secretary: formSecretary,
+      attendees: formAttendees,
+      agenda: formAgenda || '1. Đánh giá số liệu chuyên môn\n2. Thảo luận ca bệnh khó\n3. Triển khai kế hoạch trực',
+      notes: '',
+      tags: ['⚡ Quan trọng'],
+      importantPoints: [],
+      attachments: [],
+      selectedReportDates: reports[0] ? [reports[0].date] : [],
+      status: 'scheduled',
+      createdBy: currentUser.id
+    };
+
+    await onSaveMeeting(newMeeting);
+    setSelectedMeetingId(newMeeting.id);
+    setMobileView('detail');
+    setIsCreating(false);
+  };
+
+  // Filtered meetings list
+  const filteredMeetings = meetings.filter(m => {
+    const matchesSearch = 
+      m.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      m.chairperson.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      m.venue.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesStatus = statusFilter === 'all' || m.status === statusFilter;
+    return matchesSearch && matchesStatus;
+  });
+
+  // Filtered important points
+  const filteredImportantPoints = importantItems.filter(item => {
+    if (tagFilter === 'all') return true;
+    return item.tag === tagFilter;
+  });
+
+  return (
+    <div id="meeting-manager-container" className="space-y-4">
+      {/* Hidden file input for attachments */}
+      <input 
+        type="file" 
+        ref={fileInputRef} 
+        onChange={handleFileUpload} 
+        className="hidden" 
+        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
+      />
+
+      {/* Top Banner & Action Controls */}
+      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-xl p-3.5 sm:p-4 text-white shadow-md flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
+              Sổ Giao Ban Số & AI Trợ Lý
+            </span>
+            <span className="text-slate-400 text-xs">•</span>
+            <span className="text-slate-300 text-xs font-medium">Khoa Cận Lâm Sàng</span>
+          </div>
+          <h2 className="text-base sm:text-lg font-black tracking-tight text-white flex items-center gap-2">
+            Quản Lý Họp Giao Ban & Biên Bản Tự Động
+          </h2>
+          <p className="text-[11px] sm:text-xs text-slate-300 max-w-2xl leading-relaxed">
+            Ghi chép sổ tay số, gắn thẻ mục quan trọng, đính kèm tệp tin lâm sàng, đồng bộ tóm tắt báo cáo chuyên môn và tạo dự thảo biên bản tự động bằng Trí tuệ Nhân tạo.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 w-full md:w-auto">
+          <button
+            type="button"
+            id="btn-create-meeting"
+            onClick={() => {
+              setIsCreating(true);
+              setFormTitle('Giao ban khoa Cận lâm sàng ' + new Date().toLocaleDateString('vi-VN'));
+              setFormDateTime(getCurrentLocalDateTimeString());
+            }}
+            className="w-full md:w-auto min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-lg shadow-sm cursor-pointer transition"
+          >
+            <Plus className="w-4 h-4" /> Lên lịch giao ban mới
+          </button>
+        </div>
+      </div>
+
+      {/* Main Grid: 2-Column Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        
+        {/* Left Column: Meeting List & Filter Sidebar (4 cols) */}
+        <div className={`${mobileView === 'list' ? 'block' : 'hidden'} lg:block lg:col-span-4 space-y-3`}>
+          <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-3.5 space-y-3">
+            {/* Search & Status Filter */}
+            <div className="space-y-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  required
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="Ví dụ: Giao ban chi đoàn cận lâm sàng đột xuất"
-                  className="mt-1 w-full border border-slate-205 rounded px-2 py-1 text-xs focus:ring-1 focus:ring-indigo-500 font-medium"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm theo tên cuộc họp, chủ trì..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:bg-white transition"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[9px] font-extrabold text-slate-500 uppercase tracking-wider">Thời gian</label>
-                  <input
-                    type="datetime-local"
-                    required
-                    value={newDateTime}
-                    onChange={(e) => setNewDateTime(e.target.value)}
-                    className="mt-1 w-full border border-slate-250 rounded px-1.5 py-1 text-xs focus:ring-1 focus:ring-indigo-550 font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[9px] font-extrabold text-slate-500 uppercase tracking-wider">Địa điểm</label>
-                  <input
-                    type="text"
-                    required
-                    value={newVenue}
-                    onChange={(e) => setNewVenue(e.target.value)}
-                    placeholder="Phòng hội ý tầng 2"
-                    className="mt-1 w-full border border-slate-205 rounded px-2 py-1 text-xs focus:ring-1 focus:ring-indigo-500 font-medium"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[9px] font-extrabold text-slate-500 uppercase tracking-wider">Chủ trì</label>
-                  <select
-                    value={newChair}
-                    onChange={(e) => setNewChair(e.target.value)}
-                    className="mt-1 w-full border border-slate-205 rounded px-2 py-1 text-xs focus:ring-1 focus:ring-indigo-500 font-medium"
-                  >
-                    {USERS.map(u => <option key={u.id} value={u.name}>{u.name}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[9px] font-extrabold text-slate-500 uppercase tracking-wider">Thư ký</label>
-                  <select
-                    value={newSecretary}
-                    onChange={(e) => setNewSecretary(e.target.value)}
-                    className="mt-1 w-full border border-slate-205 rounded px-2 py-1 text-xs focus:ring-1 focus:ring-indigo-500 font-medium"
-                  >
-                    <option value="">-- Chọn thư ký --</option>
-                    {USERS.map(u => <option key={u.id} value={u.name}>{u.name}</option>)}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[9px] font-extrabold text-slate-500 uppercase tracking-wider">Chương trình nghị sự (Agenda)</label>
-                <textarea
-                  value={newAgenda}
-                  onChange={(e) => setNewAgenda(e.target.value)}
-                  placeholder="- Đánh giá vật tư tiêu hao&#10;- Báo cáo chỉ định xét nghiệm dịch vụ"
-                  rows={3}
-                  className="mt-1 w-full border border-slate-205 rounded px-2 py-1 text-[11px] focus:ring-1 focus:ring-indigo-500 leading-normal"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-1.5 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                 <button
                   type="button"
-                  onClick={() => setIsCreating(false)}
-                  className="px-2.5 py-1 border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 text-xs font-bold rounded cursor-pointer"
+                  onClick={() => setStatusFilter('all')}
+                  className={`px-2.5 py-1.5 rounded-md font-bold transition cursor-pointer ${
+                    statusFilter === 'all' ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
                 >
-                  Hủy bỏ
+                  Tất cả ({meetings.length})
                 </button>
                 <button
-                  type="submit"
-                  className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold rounded shadow-xs cursor-pointer"
+                  type="button"
+                  onClick={() => setStatusFilter('scheduled')}
+                  className={`px-2.5 py-1.5 rounded-md font-bold transition cursor-pointer ${
+                    statusFilter === 'scheduled' ? 'bg-amber-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
                 >
-                  Xác nhận lưu
+                  Chưa họp
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('completed')}
+                  className={`px-2.5 py-1.5 rounded-md font-bold transition cursor-pointer ${
+                    statusFilter === 'completed' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  Đã hoàn thành
                 </button>
               </div>
-            </form>
-          ) : (
-            <div className="space-y-1.5 max-h-[440px] overflow-y-auto pr-1 select-none">
-              {meetings.map(meet => {
-                const meetPerms = getMeetingPermissions(meet);
-                return (
-                  <div
-                    key={meet.id}
-                    onClick={() => {
-                      setSelectedMeetingId(meet.id);
-                      setIsEditingDetails(false);
-                    }}
-                    className={`p-2.5 rounded border text-left cursor-pointer transition duration-150 relative ${
-                      meet.id === selectedMeetingId
-                        ? 'border-indigo-600 bg-indigo-50/25 shadow-xs'
-                        : 'border-slate-200/80 hover:bg-slate-50/75'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-1.5">
-                      <span className="text-[11px] font-bold text-slate-850 line-clamp-1 py-0.5">{meet.title}</span>
-                      <span className={`px-1 rounded-full text-[8px] font-extrabold uppercase shrink-0 tracking-wide border self-center ${
-                        meet.status === 'completed'
-                          ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                          : meet.status === 'cancelled'
-                          ? 'bg-rose-50 border-rose-300 text-rose-800'
-                          : meet.status === 'ongoing'
-                          ? 'bg-red-50 border-red-300 text-red-800 animate-pulse'
-                          : 'bg-amber-50 border-amber-300 text-amber-800'
+            </div>
+
+            {/* Meetings Scrollable List */}
+            <div className="space-y-2 max-h-[620px] overflow-y-auto pr-0.5">
+              {filteredMeetings.length === 0 ? (
+                <div className="text-center py-10 text-slate-400 space-y-1">
+                  <Calendar className="w-8 h-8 mx-auto text-slate-300" />
+                  <p className="text-xs font-semibold">Không tìm thấy cuộc họp phù hợp</p>
+                </div>
+              ) : (
+                filteredMeetings.map((m) => {
+                  const isSelected = m.id === selectedMeetingId;
+                  const attCount = m.attachments?.length || 0;
+                  const tagCount = m.tags?.length || 0;
+                  const impCount = m.importantPoints?.length || 0;
+
+                  return (
+                    <div
+                      key={m.id}
+                      id={`meeting-item-${m.id}`}
+                      onClick={() => {
+                        setSelectedMeetingId(m.id);
+                        setMobileView('detail');
+                      }}
+                      className={`p-3 rounded-lg border text-left cursor-pointer transition relative group ${
+                        isSelected
+                          ? 'border-indigo-500 bg-indigo-50/40 shadow-xs'
+                          : 'border-slate-200 hover:border-indigo-300 hover:bg-slate-50/60'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-1.5 mb-1">
+                        <span className={`text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded ${
+                          m.status === 'completed' 
+                            ? 'bg-emerald-100 text-emerald-800' 
+                            : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {m.status === 'completed' ? '✓ Đã ký duyệt' : '⏳ Chuẩn bị họp'}
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-mono flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-slate-400" />
+                          {m.dateTime.replace('T', ' ')}
+                        </span>
+                      </div>
+
+                      <h4 className={`text-xs font-bold leading-snug line-clamp-1 ${
+                        isSelected ? 'text-indigo-950 font-black' : 'text-slate-800'
                       }`}>
-                        {meet.status === 'completed' ? 'Đã xong' : 
-                         meet.status === 'ongoing' ? 'Họp trực tiếp' : 
-                         meet.status === 'cancelled' ? 'Hủy' : 'Sắp tới'}
-                      </span>
+                        {m.title}
+                      </h4>
+
+                      <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-slate-500">
+                        <span className="flex items-center gap-1 truncate">
+                          <UserIcon className="w-3 h-3 text-slate-400 shrink-0" />
+                          {m.chairperson}
+                        </span>
+                        <span className="flex items-center gap-1 text-[9.5px] text-slate-400 truncate">
+                          <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                          {m.venue.replace('Phòng hội chẩn', 'HC')}
+                        </span>
+                      </div>
+
+                      {/* Badges for Tags, Important Items, Attachments */}
+                      <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-2 text-[9.5px]">
+                        {tagCount > 0 && (
+                          <span className="inline-flex items-center gap-0.5 text-indigo-700 bg-indigo-100/60 px-1.5 py-0.5 rounded font-bold">
+                            <Tag className="w-2.5 h-2.5" /> {tagCount} thẻ
+                          </span>
+                        )}
+                        {impCount > 0 && (
+                          <span className="inline-flex items-center gap-0.5 text-amber-700 bg-amber-100/60 px-1.5 py-0.5 rounded font-bold">
+                            <AlertTriangle className="w-2.5 h-2.5" /> {impCount} mục quan trọng
+                          </span>
+                        )}
+                        {attCount > 0 && (
+                          <span className="inline-flex items-center gap-0.5 text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded font-bold">
+                            <Paperclip className="w-2.5 h-2.5" /> {attCount} tệp
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column: Active Meeting Detail & Multi-tab Workstation (8 cols) */}
+        <div className={`${mobileView === 'detail' ? 'block' : 'hidden'} lg:block lg:col-span-8 space-y-3`}>
+          <button
+            type="button"
+            onClick={() => setMobileView('list')}
+            className="lg:hidden w-full min-h-[42px] flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-black text-indigo-700 shadow-xs active:scale-99 transition"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Quay lại danh sách cuộc họp ({meetings.length})
+          </button>
+          {activeMeeting ? (
+            <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs flex flex-col overflow-hidden">
+              
+              {/* Meeting Header Bar */}
+              <div className="p-3.5 sm:p-4 border-b border-slate-100 bg-gradient-to-b from-slate-50/50 to-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm font-black text-slate-900">
+                      {activeMeeting.title}
+                    </h3>
+                    <span className={`text-[9.5px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                      activeMeeting.status === 'completed'
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : 'bg-amber-100 text-amber-800 border border-amber-200'
+                    }`}>
+                      {activeMeeting.status === 'completed' ? 'Biên bản đã duyệt' : 'Chưa duyệt'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3 text-xs text-slate-500 flex-wrap">
+                    <span className="flex items-center gap-1 font-mono text-[11px]">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                      {activeMeeting.dateTime.replace('T', ' ')}
+                    </span>
+                    <span>•</span>
+                    <span className="flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                      {activeMeeting.venue}
+                    </span>
+                    <span>•</span>
+                    <span className="flex items-center gap-1">
+                      <UserIcon className="w-3.5 h-3.5 text-indigo-500" />
+                      Chủ trì: <strong className="text-slate-700">{activeMeeting.chairperson}</strong>
+                    </span>
+                    <span>•</span>
+                    <span>Thư ký: <strong className="text-slate-700">{activeMeeting.secretary}</strong></span>
+                  </div>
+                </div>
+
+                {/* Header Action Tools */}
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handlePrintMinutes}
+                    title="In ấn biên bản chính thức"
+                    className="p-1.5 text-slate-600 hover:text-indigo-700 hover:bg-indigo-50 border border-slate-200 rounded-lg cursor-pointer transition text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> In
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleExportWord}
+                    title="Xuất tệp tin Word (.doc)"
+                    className="p-1.5 text-slate-600 hover:text-indigo-700 hover:bg-indigo-50 border border-slate-200 rounded-lg cursor-pointer transition text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <FileDown className="w-3.5 h-3.5" /> Word
+                  </button>
+
+                  {perms.canDeleteMeeting && (
+                    <button
+                      type="button"
+                      onClick={() => setShowDeleteConfirm(true)}
+                      className="p-1.5 text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-lg cursor-pointer transition"
+                      title="Xóa phiên họp này"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Main Sub-Navigation Tabs */}
+              <div className="flex items-center overflow-x-auto no-scrollbar whitespace-nowrap border-b border-slate-200 bg-slate-50/70 px-2 sm:px-4 pt-1 gap-1 text-xs">
+                <button
+                  type="button"
+                  id="tab-notes-trigger"
+                  onClick={() => setMainTab('notes')}
+                  className={`shrink-0 min-h-[40px] px-3 sm:px-3.5 py-2 font-bold cursor-pointer transition border-b-2 flex items-center gap-1.5 ${
+                    mainTab === 'notes'
+                      ? 'border-indigo-600 text-indigo-700 bg-white rounded-t-lg shadow-2xs'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <PenTool className="w-3.5 h-3.5" />
+                  Ghi chú số & Gắn thẻ ({importantItems.length})
+                </button>
+
+                <button
+                  type="button"
+                  id="tab-reports-trigger"
+                  onClick={() => setMainTab('reports_summary')}
+                  className={`shrink-0 min-h-[40px] px-3 sm:px-3.5 py-2 font-bold cursor-pointer transition border-b-2 flex items-center gap-1.5 ${
+                    mainTab === 'reports_summary'
+                      ? 'border-indigo-600 text-indigo-700 bg-white rounded-t-lg shadow-2xs'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  Tóm tắt Báo cáo ({selectedReportDates.length} ngày)
+                </button>
+
+                <button
+                  type="button"
+                  id="tab-minutes-trigger"
+                  onClick={() => setMainTab('minutes')}
+                  className={`shrink-0 min-h-[40px] px-3 sm:px-3.5 py-2 font-bold cursor-pointer transition border-b-2 flex items-center gap-1.5 ${
+                    mainTab === 'minutes'
+                      ? 'border-indigo-600 text-indigo-700 bg-white rounded-t-lg shadow-2xs'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                  Dự thảo Biên bản AI
+                  {activeMeeting.minutes && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  )}
+                </button>
+              </div>
+
+              {/* Tab 1: Digital Notes & Tagging & Attachments */}
+              {mainTab === 'notes' && (
+                <div className="p-3 sm:p-4 space-y-4">
+                  
+                  {/* Tagging & Important Items Section */}
+                  <div className="bg-slate-50/70 border border-slate-200/80 rounded-xl p-3 space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <Tag className="w-4 h-4 text-indigo-600" />
+                        <h4 className="text-xs font-black text-slate-800 uppercase tracking-wide">
+                          Gắn Thẻ & Các Mục Quan Trọng Trong Cuộc Họp
+                        </h4>
+                      </div>
+
+                      {perms.canSaveNotes && (
+                        <button
+                          type="button"
+                          onClick={() => setIsAddingItem(true)}
+                          className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md text-[10.5px] font-bold shadow-xs cursor-pointer inline-flex items-center gap-1 transition"
+                        >
+                          <Plus className="w-3 h-3" /> + Thêm mục quan trọng
+                        </button>
+                      )}
                     </div>
 
-                    <div className="mt-1.5 flex flex-col gap-0.5 text-[10px] text-slate-500 font-sans">
-                      <span className="flex items-center gap-1 font-mono">
-                        <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
-                        {new Date(meet.dateTime).toLocaleString('vi-VN')}
-                      </span>
-                      <span className="flex items-center gap-1 truncate">
-                        <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                        {meet.venue}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <UserIcon className="w-3 h-3 text-slate-400 shrink-0" />
-                        Chủ trì: {meet.chairperson}
-                      </span>
+                    {/* Preset Tag selector pills */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <span className="text-[10px] font-bold text-slate-400 mr-1">Thẻ nhanh:</span>
+                      {PRESET_TAGS.map((t, idx) => {
+                        const isAttached = meetingTags.includes(t.label);
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => handleToggleTag(t.label)}
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border transition cursor-pointer ${
+                              isAttached
+                                ? `${t.color} font-black shadow-xs`
+                                : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300'
+                            }`}
+                          >
+                            {isAttached ? '✓ ' : '+ '}{t.label}
+                          </button>
+                        );
+                      })}
                     </div>
 
-                    {/* Permission hint micro badge */}
-                    <div className="mt-1.5 pt-1.5 border-t border-slate-100 flex items-center justify-between text-[9px] text-slate-400">
-                      <span>Người tạo: {meet.createdBy === 'u1' ? 'Trưởng Khoa' : 'KTV/Bác sĩ'}</span>
-                      <span className={`px-1 rounded ${meetPerms.canEditDetails ? 'text-indigo-600 font-bold bg-indigo-50' : 'text-slate-400 font-semibold'}`}>
-                        {meetPerms.canEditDetails ? 'Có quyền sửa' : 'Chỉ xem'}
-                      </span>
+                    {/* Tagged Important Items List */}
+                    {importantItems.length > 0 && (
+                      <div className="space-y-2 pt-2 border-t border-slate-200/60">
+                        <div className="flex items-center justify-between text-[10px] text-slate-500 font-bold">
+                          <span>Danh sách mục cần theo dõi ({importantItems.length}):</span>
+                          <div className="flex items-center gap-1">
+                            <span className="font-normal text-slate-400">Lọc thẻ:</span>
+                            <select
+                              value={tagFilter}
+                              onChange={(e) => setTagFilter(e.target.value)}
+                              className="bg-white border border-slate-200 rounded px-1.5 py-0.5 text-[10px]"
+                            >
+                              <option value="all">Tất cả thẻ</option>
+                              {PRESET_TAGS.map((pt, i) => (
+                                <option key={i} value={pt.label}>{pt.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                          {filteredImportantPoints.map((item) => (
+                            <div
+                              key={item.id}
+                              className={`p-2.5 rounded-lg border transition text-left flex flex-col justify-between ${
+                                item.status === 'resolved'
+                                  ? 'bg-emerald-50/40 border-emerald-200 opacity-80'
+                                  : item.priority === 'high'
+                                  ? 'bg-amber-50/50 border-amber-200'
+                                  : 'bg-white border-slate-200'
+                              }`}
+                            >
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 shadow-2xs">
+                                    {item.tag}
+                                  </span>
+                                  <span className={`text-[8.5px] font-extrabold uppercase px-1.5 py-0.2 rounded ${
+                                    item.priority === 'high'
+                                      ? 'bg-rose-100 text-rose-800'
+                                      : item.priority === 'medium'
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}>
+                                    {item.priority === 'high' ? 'Khẩn' : item.priority === 'medium' ? 'Ưu tiên' : 'Thường'}
+                                  </span>
+                                </div>
+
+                                <h5 className={`text-xs font-bold ${item.status === 'resolved' ? 'line-through text-slate-500' : 'text-slate-900'}`}>
+                                  {item.title}
+                                </h5>
+
+                                {item.details && (
+                                  <p className="text-[10.5px] text-slate-600 leading-snug">
+                                    {item.details}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[9.5px] text-slate-500">
+                                <div>
+                                  {item.assignee && (
+                                    <span className="font-semibold text-indigo-700">Phụ trách: {item.assignee}</span>
+                                  )}
+                                  {item.deadline && (
+                                    <span className="text-slate-400 ml-1.5">Hạn: {item.deadline}</span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleItemStatus(item.id)}
+                                    className={`px-1.5 py-0.5 rounded font-bold cursor-pointer transition ${
+                                      item.status === 'resolved'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                    }`}
+                                    title="Thay đổi trạng thái"
+                                  >
+                                    {item.status === 'resolved' ? '✓ Đã xong' : item.status === 'in_progress' ? 'Đang làm' : 'Chờ xử lý'}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleInsertItemToNotes(item)}
+                                    title="Chèn mục này vào sổ ghi chú"
+                                    className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 rounded"
+                                  >
+                                    <Share2 className="w-3 h-3" />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteItem(item.id)}
+                                    title="Xóa mục này"
+                                    className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Add Important Item Modal */}
+                  {isAddingItem && (
+                    <div className="bg-indigo-50/50 border border-indigo-200 rounded-xl p-3.5 space-y-3">
+                      <div className="flex items-center justify-between border-b border-indigo-100 pb-2">
+                        <span className="text-xs font-black text-indigo-950 uppercase">
+                          + Thêm Mục Quan Trọng / Nhiệm Vụ Giao Ban
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIsAddingItem(false)}
+                          className="text-slate-400 hover:text-slate-600"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        <div className="sm:col-span-2">
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            Tiêu đề nhiệm vụ / Sự cố / Quyết định *
+                          </label>
+                          <input
+                            type="text"
+                            value={newItemTitle}
+                            onChange={(e) => setNewItemTitle(e.target.value)}
+                            placeholder="Ví dụ: Bổ sung 200 kit Clotest cho phòng nội soi..."
+                            className="w-full p-2 border border-slate-200 rounded-lg bg-white focus:ring-1 focus:ring-indigo-500 font-bold"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            Gắn thẻ chuyên môn
+                          </label>
+                          <select
+                            value={newItemTag}
+                            onChange={(e) => setNewItemTag(e.target.value)}
+                            className="w-full p-2 border border-slate-200 rounded-lg bg-white"
+                          >
+                            {PRESET_TAGS.map((t, idx) => (
+                              <option key={idx} value={t.label}>{t.label}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            Mức độ ưu tiên
+                          </label>
+                          <select
+                            value={newItemPriority}
+                            onChange={(e) => setNewItemPriority(e.target.value as any)}
+                            className="w-full p-2 border border-slate-200 rounded-lg bg-white"
+                          >
+                            <option value="high">🚨 Khẩn cấp / Cao</option>
+                            <option value="medium">⚡ Trung bình / Ưu tiên</option>
+                            <option value="normal">📋 Bình thường</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            Bác sĩ / Kỹ thuật viên phụ trách
+                          </label>
+                          <input
+                            type="text"
+                            value={newItemAssignee}
+                            onChange={(e) => setNewItemAssignee(e.target.value)}
+                            placeholder="Ví dụ: BS. Trần Thị Mai"
+                            className="w-full p-2 border border-slate-200 rounded-lg bg-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            Hạn hoàn thành (Deadline)
+                          </label>
+                          <input
+                            type="date"
+                            value={newItemDeadline}
+                            onChange={(e) => setNewItemDeadline(e.target.value)}
+                            className="w-full p-2 border border-slate-200 rounded-lg bg-white font-mono"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                            Mô tả chi tiết giải pháp / phương án thực hiện
+                          </label>
+                          <textarea
+                            value={newItemDetails}
+                            onChange={(e) => setNewItemDetails(e.target.value)}
+                            rows={2}
+                            placeholder="Ghi chú chi tiết thêm nếu có..."
+                            className="w-full p-2 border border-slate-200 rounded-lg bg-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setIsAddingItem(false)}
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-xs"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleAddImportantItem}
+                          disabled={!newItemTitle.trim()}
+                          className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg font-bold text-xs shadow-xs"
+                        >
+                          Lưu vào danh mục
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* File Attachment Upload & Grid Section */}
+                  <div className="bg-slate-50/70 border border-slate-200/80 rounded-xl p-3 space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <Paperclip className="w-4 h-4 text-indigo-600" />
+                        <h4 className="text-xs font-black text-slate-800 uppercase tracking-wide">
+                          Tệp Tin & Hình Ảnh Lâm Sàng Đính Kèm ({attachments.length})
+                        </h4>
+                      </div>
+
+                      {perms.canSaveNotes && (
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={isUploadingFile}
+                          className="px-2.5 py-1 bg-white hover:bg-slate-100 text-indigo-700 border border-indigo-200 rounded-md text-[10.5px] font-bold shadow-xs cursor-pointer inline-flex items-center gap-1 transition"
+                        >
+                          <Upload className="w-3 h-3" /> Đính kèm tệp tin / ảnh
+                        </button>
+                      )}
+                    </div>
+
+                    {attachments.length === 0 ? (
+                      <div
+                        onClick={() => fileInputRef.current?.click()}
+                        className="border-2 border-dashed border-slate-200 hover:border-indigo-400 rounded-lg p-4 text-center cursor-pointer transition bg-white/50 space-y-1"
+                      >
+                        <Upload className="w-5 h-5 mx-auto text-slate-400" />
+                        <p className="text-xs font-bold text-slate-600">Kéo thả hoặc nhấp để tải lên tài liệu / hình ảnh y khoa</p>
+                        <p className="text-[10px] text-slate-400">Hỗ trợ: Hình ảnh siêu âm (JPG/PNG), Báo cáo PDF, Nhật ký Excel, Tài liệu Word</p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {attachments.map((att) => {
+                          const isImage = att.type.startsWith('image/');
+                          return (
+                            <div
+                              key={att.id}
+                              className="p-2 bg-white border border-slate-200 rounded-lg flex items-start gap-2.5 shadow-2xs group relative"
+                            >
+                              {isImage ? (
+                                <div
+                                  onClick={() => setPreviewAttachment(att)}
+                                  className="w-12 h-12 rounded bg-slate-100 overflow-hidden shrink-0 cursor-pointer border border-slate-200"
+                                >
+                                  <img referrerPolicy="no-referrer" src={att.url} alt={att.name} className="w-full h-full object-cover group-hover:scale-105 transition" />
+                                </div>
+                              ) : (
+                                <div className="w-12 h-12 rounded bg-indigo-50 border border-indigo-100 flex items-center justify-center shrink-0 text-indigo-600">
+                                  <FileSpreadsheet className="w-6 h-6" />
+                                </div>
+                              )}
+
+                              <div className="flex-1 min-w-0 space-y-0.5">
+                                <h6 className="text-[11px] font-bold text-slate-800 truncate" title={att.name}>
+                                  {att.name}
+                                </h6>
+                                <p className="text-[9.5px] text-slate-400">
+                                  {(att.size / 1024).toFixed(1)} KB • {att.uploadedBy || 'Y bác sĩ'}
+                                </p>
+                                {att.description && (
+                                  <p className="text-[9.5px] text-slate-500 truncate italic">
+                                    {att.description}
+                                  </p>
+                                )}
+
+                                <div className="flex items-center gap-2 pt-1 text-[9.5px]">
+                                  {isImage && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewAttachment(att)}
+                                      className="text-indigo-600 font-bold hover:underline inline-flex items-center gap-0.5"
+                                    >
+                                      <Eye className="w-2.5 h-2.5" /> Xem
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleInsertAttachmentLink(att)}
+                                    className="text-indigo-600 font-bold hover:underline inline-flex items-center gap-0.5"
+                                  >
+                                    <PenTool className="w-2.5 h-2.5" /> Chèn vào ghi chú
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteAttachment(att.id)}
+                                    className="text-rose-600 hover:text-rose-800 ml-auto"
+                                    title="Xóa tệp này"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Digital Notes Editor & Markdown Preview */}
+                  <div className="space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <PenTool className="w-4 h-4 text-indigo-600" />
+                        <h4 className="text-xs font-black text-slate-800 uppercase tracking-wide">
+                          Sổ Tay Ghi Chép Số (Markdown Editor)
+                        </h4>
+                      </div>
+
+                      {/* View mode toggle */}
+                      <div className="flex self-start sm:self-auto rounded-lg p-0.5 bg-slate-100 border border-slate-200 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setEditorTab('soanthao')}
+                          className={`font-bold px-2.5 py-1.5 rounded cursor-pointer transition ${
+                            editorTab === 'soanthao' ? 'bg-white shadow-xs text-indigo-700' : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          Bảng soạn thảo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditorTab('xemtruoc')}
+                          className={`font-bold px-2.5 py-1.5 rounded cursor-pointer transition ${
+                            editorTab === 'xemtruoc' ? 'bg-white shadow-xs text-indigo-700' : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          Bản xem trước
+                        </button>
+                      </div>
+                    </div>
+
+                    {editorTab === 'soanthao' ? (
+                      <div className="flex flex-col space-y-2">
+                        {/* Formatting Toolbar */}
+                        <div className="p-1.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center gap-1 text-slate-600 relative select-none">
+                          <button
+                            type="button"
+                            onClick={() => insertFormat('**', '**')}
+                            disabled={!perms.canSaveNotes}
+                            className="p-1 hover:bg-white hover:text-indigo-600 rounded cursor-pointer border border-transparent hover:border-slate-200"
+                            title="In đậm (CTRL+B)"
+                          >
+                            <Bold className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertFormat('*', '*')}
+                            disabled={!perms.canSaveNotes}
+                            className="p-1 hover:bg-white hover:text-indigo-600 rounded cursor-pointer border border-transparent hover:border-slate-200"
+                            title="In nghiêng (CTRL+I)"
+                          >
+                            <Italic className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertFormat('<u>', '</u>')}
+                            disabled={!perms.canSaveNotes}
+                            className="p-1 hover:bg-white hover:text-indigo-600 rounded cursor-pointer border border-transparent hover:border-slate-200"
+                            title="Gạch chân"
+                          >
+                            <Underline className="w-3.5 h-3.5" />
+                          </button>
+
+                          <div className="h-4 w-px bg-slate-200 mx-0.5" />
+
+                          <button
+                            type="button"
+                            onClick={() => insertFormat('\n# ', '')}
+                            disabled={!perms.canSaveNotes}
+                            className="p-1 hover:bg-white hover:text-indigo-600 rounded font-bold text-[10px]"
+                            title="Tiêu đề H1"
+                          >
+                            H1
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertFormat('\n## ', '')}
+                            disabled={!perms.canSaveNotes}
+                            className="p-1 hover:bg-white hover:text-indigo-600 rounded font-bold text-[10px]"
+                            title="Tiêu đề H2"
+                          >
+                            H2
+                          </button>
+
+                          <div className="h-4 w-px bg-slate-200 mx-0.5" />
+
+                          <button
+                            type="button"
+                            onClick={() => insertFormat('\n- [ ] ', '')}
+                            disabled={!perms.canSaveNotes}
+                            className="p-1 hover:bg-white hover:text-indigo-600 rounded flex items-center gap-0.5 text-[9px] font-bold text-emerald-700"
+                            title="Checklist nhiệm vụ"
+                          >
+                            <CheckSquare className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Checklist</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => insertFormat('\n- ', '')}
+                            disabled={!perms.canSaveNotes}
+                            className="p-1 hover:bg-white hover:text-indigo-600 rounded"
+                            title="Gạch đầu dòng"
+                          >
+                            <List className="w-3.5 h-3.5" />
+                          </button>
+
+                          <div className="h-4 w-px bg-slate-200 mx-0.5" />
+
+                          {/* Quick Medical Templates */}
+                          <div className="relative">
+                            <button
+                              type="button"
+                              disabled={!perms.canSaveNotes}
+                              onClick={() => {
+                                setShowTemplateMenu(!showTemplateMenu);
+                                setShowImagePresets(false);
+                              }}
+                              className="px-2 py-1 text-[9px] font-extrabold uppercase bg-slate-100 hover:bg-white text-indigo-700 rounded border border-slate-200 inline-flex items-center gap-0.5 cursor-pointer"
+                            >
+                              Mẫu Y Khoa <ChevronDown className="w-2.5 h-2.5" />
+                            </button>
+
+                            {showTemplateMenu && (
+                              <div className="absolute top-8 left-0 z-30 w-64 max-w-[calc(100vw-3rem)] bg-white border border-slate-200 rounded-lg shadow-xl p-1 space-y-1">
+                                <div className="p-1 text-[8.5px] font-extrabold uppercase text-slate-400 border-b border-slate-100">
+                                  Chọn mẫu chuyên môn
+                                </div>
+                                {MEDICAL_CHECKLIST_TEMPLATES.map((tpl, i) => (
+                                  <button
+                                    key={i}
+                                    type="button"
+                                    onClick={() => {
+                                      insertFormat(tpl.text, '');
+                                      setShowTemplateMenu(false);
+                                    }}
+                                    className="w-full text-left p-1.5 hover:bg-indigo-50 text-[10.5px] font-semibold text-slate-700 rounded transition block truncate"
+                                  >
+                                    {tpl.title}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Clinical Preset Images */}
+                          <div className="relative">
+                            <button
+                              type="button"
+                              disabled={!perms.canSaveNotes}
+                              onClick={() => {
+                                setShowImagePresets(!showImagePresets);
+                                setShowTemplateMenu(false);
+                              }}
+                              className="px-2 py-1 text-[9px] font-extrabold uppercase bg-amber-50 hover:bg-amber-100 text-amber-800 rounded border border-amber-200 inline-flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <ImageIcon className="w-3 h-3 text-amber-600" /> Chèn ảnh y khoa <ChevronDown className="w-2.5 h-2.5" />
+                            </button>
+
+                            {showImagePresets && (
+                              <div className="absolute top-8 right-0 sm:right-auto sm:left-0 z-30 w-72 max-w-[calc(100vw-3rem)] bg-white border border-slate-200 rounded-lg shadow-xl p-2.5 space-y-2 max-h-80 overflow-y-auto">
+                                <div className="flex items-center justify-between border-b border-slate-100 pb-1">
+                                  <span className="text-[9px] font-extrabold uppercase text-slate-500">Chèn Ảnh Cận Lâm Sàng</span>
+                                  <button type="button" onClick={() => setShowImagePresets(false)}><X className="w-3 h-3" /></button>
+                                </div>
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  {MEDICAL_IMAGE_PRESETS.map((img, index) => (
+                                    <div
+                                      key={index}
+                                      onClick={() => {
+                                        insertFormat(`\n![${img.name}](${img.url})\n_${img.desc}_\n`, '');
+                                        setShowImagePresets(false);
+                                      }}
+                                      className="border border-slate-200 rounded p-1 hover:border-indigo-500 hover:bg-indigo-50/20 cursor-pointer transition flex flex-col text-left space-y-1"
+                                    >
+                                      <img referrerPolicy="no-referrer" src={img.url} alt={img.name} className="w-full h-12 object-cover rounded" />
+                                      <span className="text-[8.5px] font-bold text-slate-800 truncate">{img.name.replace('🖼️ ', '')}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Textarea */}
+                        <textarea
+                          id="digital-notes-textarea"
+                          value={notesText}
+                          onKeyDown={handleKeyDown}
+                          onChange={(e) => setNotesText(e.target.value)}
+                          disabled={!perms.canSaveNotes}
+                          placeholder={
+                            perms.canSaveNotes
+                              ? "Nhập ghi chú diễn biến cuộc họp, các ca bệnh khó, ý kiến của bác sĩ/kỹ thuật viên, quyết định của trưởng khoa..."
+                              : "Bạn không có quyền sửa sổ tay ghi chép này."
+                          }
+                          className="w-full border border-slate-200 rounded-lg p-3 text-sm sm:text-xs focus:ring-1 focus:ring-indigo-500 focus:outline-none min-h-[200px] sm:min-h-[220px] leading-relaxed resize-none bg-white font-sans"
+                        />
+
+                        {/* Save Notes Button */}
+                        {perms.canSaveNotes && (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+                            <div className="text-[10px] text-slate-400 italic hidden sm:block">
+                              Mẹo: Bấm <strong>CTRL + S</strong> để lưu nhanh ghi chú bất kỳ lúc nào.
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={handleSaveAllNotes}
+                              className={`w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg font-bold text-xs transition cursor-pointer border shadow-xs ${
+                                notesSavedSuccess 
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300' 
+                                  : 'bg-indigo-600 hover:bg-indigo-700 text-white border-transparent'
+                              }`}
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                              {notesSavedSuccess ? '✓ Đã lưu thành công!' : 'Lưu Sổ Ghi Chú'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="border border-slate-200 rounded-lg p-4 bg-white overflow-y-auto max-h-[360px] shadow-inner text-slate-800 text-xs leading-relaxed markdown-container select-text">
+                        {notesText ? (
+                          <MarkdownRenderer content={notesText} />
+                        ) : (
+                          <div className="text-center py-12 text-slate-400 space-y-1">
+                            <PenTool className="w-6 h-6 mx-auto text-slate-300" />
+                            <p className="text-xs font-bold">Chưa có ghi chép nào</p>
+                            <p className="text-[10px]">Chuyển sang tab 'Bảng soạn thảo' để bắt đầu ghi chú.</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                </div>
+              )}
+
+              {/* Tab 2: Daily Clinical Reports Summarizer Module */}
+              {mainTab === 'reports_summary' && (
+                <div className="p-3 sm:p-4 space-y-4">
+                  <div className="bg-indigo-50/40 border border-indigo-200/80 rounded-xl p-3 sm:p-3.5 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <BarChart3 className="w-4 h-4 text-indigo-700 shrink-0" />
+                          <h4 className="text-xs font-black text-indigo-950 uppercase tracking-wide">
+                            Module Tóm Tắt Báo Cáo Chuyên Môn Cận Lâm Sàng
+                          </h4>
+                        </div>
+                        <p className="text-[11px] text-slate-600">
+                          Chọn các ngày báo cáo thực tế trong tháng để Trí tuệ Nhân tạo Gemini phân tích khối lượng công việc, tỷ trọng BHYT vs Dịch vụ, và chỉ ra các điểm bất thường.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleTriggerSummarizeReports}
+                        disabled={isSummarizingReports || selectedReportDates.length === 0}
+                        className="w-full sm:w-auto min-h-[42px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs rounded-lg shadow-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition shrink-0"
+                      >
+                        {isSummarizingReports ? (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            Đang phân tích số liệu...
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                            Tóm tắt chuyên môn bằng AI
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Report Date Checkbox Selector */}
+                    <div className="space-y-1.5 pt-2 border-t border-indigo-100">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[10px] font-bold text-slate-500">
+                        <span>Chọn ngày báo cáo ({selectedReportDates.length}/{reports.length} ngày):</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedReportDates(reports.slice(0, 7).map(r => r.date))}
+                            className="text-indigo-600 hover:underline"
+                          >
+                            Chọn 7 ngày gần nhất
+                          </button>
+                          <span>•</span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedReportDates(reports.map(r => r.date))}
+                            className="text-indigo-600 hover:underline"
+                          >
+                            Chọn tất cả
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-1 bg-white border border-slate-200 rounded-lg">
+                        {reports.map((rep) => {
+                          const isChecked = selectedReportDates.includes(rep.date);
+                          let dayTotal = 0;
+                          (rep.items || []).forEach(it => dayTotal += (it.bh || 0) + (it.nd || 0));
+
+                          return (
+                            <label
+                              key={rep.date}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10.5px] border cursor-pointer select-none transition ${
+                                isChecked
+                                  ? 'bg-indigo-50 border-indigo-300 text-indigo-900 font-bold'
+                                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedReportDates([...selectedReportDates, rep.date]);
+                                  } else {
+                                    setSelectedReportDates(selectedReportDates.filter(d => d !== rep.date));
+                                  }
+                                }}
+                                className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-0"
+                              />
+                              <span>Ngày {rep.date}</span>
+                              <span className="text-[9px] text-slate-400">({dayTotal} ca)</span>
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
-                );
-              })}
+
+                  {/* Summary Display Card */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-black text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
+                        <FileText className="w-4 h-4 text-emerald-600" />
+                        Bản Tóm Tắt Chuyên Môn Tự Động
+                      </h4>
+
+                      {clinicalSummaryText && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleCopySummary}
+                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10.5px] font-bold rounded cursor-pointer transition inline-flex items-center gap-1"
+                          >
+                            {copiedSummary ? <Check className="w-3 h-3 text-emerald-600" /> : <ClipboardCopy className="w-3 h-3" />}
+                            {copiedSummary ? 'Đã sao chép' : 'Sao chép'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleInsertSummaryToNotes}
+                            className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10.5px] font-bold rounded cursor-pointer transition inline-flex items-center gap-1"
+                          >
+                            <PenTool className="w-3 h-3" /> Chèn vào Sổ ghi chú
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="border border-slate-200 bg-white rounded-xl p-4 min-h-[260px] shadow-inner text-slate-800 text-xs leading-relaxed markdown-container">
+                      {clinicalSummaryText ? (
+                        <MarkdownRenderer content={clinicalSummaryText} />
+                      ) : (
+                        <div className="text-center py-16 text-slate-400 space-y-2 select-none">
+                          <BarChart3 className="w-8 h-8 mx-auto text-slate-300" />
+                          <p className="text-xs font-bold text-slate-600">Chưa có bản tóm tắt báo cáo chuyên môn</p>
+                          <p className="text-[11px] text-slate-400 max-w-md mx-auto">
+                            Hãy tích chọn các ngày báo cáo ở khung trên và bấm nút "Tóm tắt chuyên môn bằng AI" để hệ thống tự động bóc tách số liệu chuyên khoa.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Tab 3: Auto-Draft Meeting Minutes AI Module */}
+              {mainTab === 'minutes' && (
+                <div className="p-3 sm:p-4 space-y-4">
+                  {/* Top Action Bar */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gradient-to-r from-indigo-50 via-slate-50 to-indigo-50/40 p-3.5 rounded-xl border border-indigo-100">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <Sparkles className="w-4 h-4 text-amber-500 animate-pulse shrink-0" />
+                        <h4 className="text-xs font-black text-indigo-950 uppercase tracking-wide">
+                          Dự Thảo Biên Bản Giao Ban Bệnh Viện Tự Động
+                        </h4>
+                      </div>
+                      <p className="text-[11px] text-slate-600">
+                        Tổng hợp toàn diện từ Sổ ghi chép số, các mục quan trọng đã gắn thẻ, tệp đính kèm và báo cáo chuyên môn.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
+                      <button
+                        type="button"
+                        onClick={handleTriggerGenerateMinutes}
+                        disabled={isGeneratingAI}
+                        className="w-full sm:w-auto min-h-[42px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs rounded-lg shadow-sm cursor-pointer transition inline-flex items-center justify-center gap-1.5"
+                      >
+                        {isGeneratingAI ? (
+                          <>
+                            <Cpu className="w-3.5 h-3.5 animate-spin text-amber-300" />
+                            AI đang soạn thảo biên bản...
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                            {minutesDraftText ? 'Tạo lại dự thảo AI' : 'Tạo Dự thảo Biên bản AI'}
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Dual Mode View: Formatted Official Document vs Editable Draft */}
+                  <div className="space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex overflow-x-auto no-scrollbar rounded-lg p-0.5 bg-slate-100 border border-slate-200 text-[11px] sm:text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setMinutesViewMode('preview')}
+                          className={`shrink-0 font-bold px-2.5 sm:px-3 py-1.5 rounded cursor-pointer transition ${
+                            minutesViewMode === 'preview' ? 'bg-white shadow-xs text-indigo-700' : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          📄 Bản Hoàn Chỉnh
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMinutesViewMode('edit')}
+                          className={`shrink-0 font-bold px-2.5 sm:px-3 py-1.5 rounded cursor-pointer transition ${
+                            minutesViewMode === 'edit' ? 'bg-white shadow-xs text-indigo-700' : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          ✏️ Hiệu Đính Dự Thảo
+                        </button>
+                      </div>
+
+                      {minutesDraftText && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleCopyMinutes}
+                            className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10.5px] font-bold rounded cursor-pointer transition inline-flex items-center gap-1"
+                          >
+                            {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <ClipboardCopy className="w-3 h-3" />}
+                            {copied ? 'Đã sao chép' : 'Sao chép biên bản'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {minutesViewMode === 'preview' ? (
+                      <div className="border border-slate-200 bg-white rounded-xl p-3.5 sm:p-5 min-h-[320px] sm:min-h-[360px] shadow-sm text-slate-800 text-xs leading-relaxed markdown-container font-serif select-text">
+                        {minutesDraftText || activeMeeting.minutes ? (
+                          <div className="space-y-4">
+                            {/* Official Vietnamese Hospital Header layout */}
+                            <div className="border-b-2 border-slate-800 pb-3 text-center space-y-1">
+                              <div className="flex flex-col sm:flex-row justify-between items-center sm:items-start gap-2 text-[10px] font-sans font-bold text-slate-600 uppercase text-center sm:text-left">
+                                <div>
+                                  <p>BỆNH VIỆN ĐA KHOA</p>
+                                  <p className="font-black text-slate-900">KHOA CẬN LÂM SÀNG</p>
+                                </div>
+                                <div className="sm:text-right">
+                                  <p>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</p>
+                                  <p className="text-[9px] lowercase font-normal italic">Độc lập - Tự do - Hạnh phúc</p>
+                                </div>
+                              </div>
+                            </div>
+
+                            <MarkdownRenderer content={minutesDraftText || activeMeeting.minutes || ''} />
+
+                            {/* Signatures footer */}
+                            <div className="pt-8 border-t border-slate-200 grid grid-cols-2 text-center text-xs font-sans font-bold">
+                              <div className="space-y-12">
+                                <p className="uppercase text-slate-600 text-[11px]">THƯ KÝ LẬP BIÊN BẢN</p>
+                                <p className="text-slate-900">{activeMeeting.secretary}</p>
+                              </div>
+                              <div className="space-y-12">
+                                <p className="uppercase text-slate-600 text-[11px]">CHỦ TRÌ PHIÊN HỌP / TRƯỞNG KHOA</p>
+                                <p className="text-slate-900">{activeMeeting.chairperson}</p>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-center py-20 text-slate-400 space-y-2 select-none font-sans">
+                            <Cpu className="w-8 h-8 mx-auto text-slate-300" />
+                            <p className="text-xs font-bold text-slate-600">Chưa có dự thảo biên bản giao ban</p>
+                            <p className="text-[11px] text-slate-400 max-w-md mx-auto">
+                              Bấm nút "Tạo Dự thảo Biên bản AI" ở trên để AI tự động kết nối dữ liệu từ Sổ ghi chép số và Báo cáo chuyên môn thành văn bản hành chính hoàn chỉnh.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <textarea
+                          value={minutesDraftText}
+                          onChange={(e) => setMinutesDraftText(e.target.value)}
+                          rows={16}
+                          placeholder="Nội dung biên bản cuộc họp có thể chỉnh sửa trực tiếp tại đây..."
+                          className="w-full border border-slate-200 rounded-xl p-3.5 text-xs focus:ring-1 focus:ring-indigo-500 focus:outline-none leading-relaxed font-mono bg-white"
+                        />
+                        {perms.canSaveNotes && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={handleSaveAllNotes}
+                              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Save className="w-3.5 h-3.5" /> Lưu bản hiệu đính
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+            </div>
+          ) : (
+            <div className="bg-white p-8 rounded-xl border border-slate-200 text-center text-slate-400 py-28 flex flex-col items-center gap-2 shadow-xs">
+              <Calendar className="w-10 h-10 text-slate-300" />
+              <h5 className="text-xs font-bold text-slate-600 uppercase">ỨNG DỤNG QUẢN LÝ GIAO BAN KHOA</h5>
+              <p className="text-[11px] text-slate-400">Hãy chọn một phiên giao ban bên trái hoặc tạo lịch họp mới.</p>
             </div>
           )}
         </div>
 
-        {/* Informative RBAC Guidelines Card */}
-        <div className="bg-slate-900 text-slate-350 p-3 rounded-lg border border-slate-800 space-y-2.5">
-          <div className="flex items-center gap-1.5 text-amber-400">
-            <Lock className="w-3.5 h-3.5" />
-            <span className="text-[10px] font-bold uppercase tracking-wider">Hệ thống phân quyền (RBAC)</span>
-          </div>
-          <p className="text-[10px] leading-relaxed">
-            Quyền năng được xác thực độc lập dựa trên chức vụ chuyên môn y khoa:
-          </p>
-          <ul className="text-[9px] space-y-1 text-slate-400 list-disc list-inside">
-            <li><strong className="text-white">Trưởng khoa (Admin):</strong> Toàn phần CRUD, quản lý mọi lịch họp, ký duyệt số biên bản giao ban.</li>
-            <li><strong className="text-white">Người tạo / Chủ trì / Thư ký:</strong> Có quyền Sửa đổi thông tin chi tiết và ghi chú số của cuộc họp đó.</li>
-            <li><strong className="text-white">Nhập liệu viên / Bác sĩ khác:</strong> Chế độ xem đồng bộ, không được thao tác ghi chú tránh sai lệch thông tin hành chính.</li>
-          </ul>
-        </div>
       </div>
 
-      {/* Right Column: Digital Notes Keeper & AI Auto minutes - High Density */}
-      <div className="lg:col-span-2 space-y-4">
-        {activeMeeting ? (
-          <div className="bg-white rounded-lg border border-slate-200/80 shadow-xs overflow-hidden flex flex-col">
-            
-            {/* RBAC Privilege Indicator Alert Bar */}
-            <div className={`px-3 py-1.5 border-b flex items-center justify-between text-[11px] font-sans ${perms.color}`}>
-              <div className="flex items-center gap-1.5">
-                <ShieldAlert className="w-4 h-4 text-slate-500 shrink-0" />
-                <span>
-                  Phân cấp của bạn: <strong className="font-bold">{perms.label}</strong>
-                </span>
+      {/* Attachment Image Lightbox / Modal */}
+      {previewAttachment && (
+        <div className="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full overflow-hidden border border-slate-200">
+            <div className="p-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h4 className="text-xs font-black text-slate-900 truncate">{previewAttachment.name}</h4>
+                <p className="text-[10px] text-slate-400">Nạp bởi: {previewAttachment.uploadedBy || 'Y bác sĩ'}</p>
               </div>
-              <div className="flex items-center gap-1 font-mono text-[9.5px]">
-                {perms.canEditDetails ? (
-                  <span className="flex items-center gap-0.5 text-emerald-700 font-bold">
-                    <Unlock className="w-3 h-3 text-emerald-600" /> TOÀN QUYỀN CHỈNH SỬA
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-0.5 text-slate-500 font-bold">
-                    <Lock className="w-3 h-3 text-slate-400" /> BẢO MẬT: CHỈ ĐỌC
-                  </span>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewAttachment(null)}
+                className="p-1.5 hover:bg-slate-200 rounded text-slate-500 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
+            <div className="p-4 flex flex-col items-center justify-center max-h-[70vh] overflow-y-auto">
+              <img
+                referrerPolicy="no-referrer"
+                src={previewAttachment.url}
+                alt={previewAttachment.name}
+                className="max-h-[60vh] max-w-full object-contain rounded shadow"
+              />
+              {previewAttachment.description && (
+                <p className="mt-2 text-xs text-slate-600 italic text-center">
+                  {previewAttachment.description}
+                </p>
+              )}
+            </div>
+            <div className="p-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  handleInsertAttachmentLink(previewAttachment);
+                  setPreviewAttachment(null);
+                }}
+                className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-lg"
+              >
+                Chèn vào sổ ghi chú
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewAttachment(null)}
+                className="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-lg"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
-            {/* Header info / Editing details panel */}
-            {isEditingDetails ? (
-              <form onSubmit={handleUpdateMeetingDetails} className="bg-slate-550 text-white p-4 space-y-3 bg-[#1e293b]">
-                <div className="flex items-center justify-between border-b border-slate-700 pb-2">
-                  <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-widest">SỬA THÔNG TIN HÀNH CHÍNH LỊCH HỌP</span>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingDetails(false)}
-                      className="px-2 py-0.5 text-[10px] bg-slate-700 hover:bg-slate-650 text-white font-bold rounded"
-                    >
-                      Hủy bỏ
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-2 py-0.5 text-[10px] bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded shadow-xs"
-                    >
-                      Cập nhật lưu
-                    </button>
-                  </div>
-                </div>
+      {/* Delete Confirm Modal */}
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-4 sm:p-5 space-y-4 border border-slate-200">
+            <div className="flex items-center gap-2.5 text-rose-600">
+              <AlertTriangle className="w-6 h-6 shrink-0" />
+              <h4 className="text-sm font-black uppercase tracking-wide">Xác nhận xóa cuộc họp</h4>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Bạn có chắc chắn muốn xóa cuộc họp <strong>"{activeMeeting?.title}"</strong> không? Mọi sổ tay ghi chú và biên bản AI liên kết sẽ bị xóa khỏi hệ thống.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (activeMeeting) {
+                    await onDeleteMeeting(activeMeeting.id);
+                    setShowDeleteConfirm(false);
+                  }
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg shadow-xs"
+              >
+                Xác nhận xóa
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-[8px] font-extrabold uppercase text-slate-400">Tiêu đề cuộc họp</label>
-                    <input
-                      type="text"
-                      required
-                      value={newTitle}
-                      onChange={(e) => setNewTitle(e.target.value)}
-                      className="mt-1 w-full bg-slate-800 text-white border border-slate-700 rounded px-2 py-1 text-xs focus:ring-1 focus:ring-indigo-500"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[8px] font-extrabold uppercase text-slate-400">Địa điểm họp</label>
-                      <input
-                        type="text"
-                        required
-                        value={newVenue}
-                        onChange={(e) => setNewVenue(e.target.value)}
-                        className="mt-1 w-full bg-slate-800 text-white border border-slate-700 rounded px-2 py-1 text-xs focus:ring-1 focus:ring-indigo-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[8px] font-extrabold uppercase text-slate-400">Trạng thái họp</label>
-                      <select
-                        value={newStatus}
-                        onChange={(e) => setNewStatus(e.target.value as any)}
-                        className="mt-1 w-full bg-slate-800 text-white border border-slate-700 rounded px-1.5 py-1 text-xs focus:ring-1 focus:ring-indigo-500"
-                      >
-                        <option value="scheduled">Sắp diễn ra</option>
-                        <option value="ongoing">Đang tiến hành</option>
-                        <option value="completed">Đã kết thúc</option>
-                        <option value="cancelled">Đã hủy bỏ</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
-                      <label className="block text-[8px] font-extrabold uppercase text-slate-400">Thời gian</label>
-                      <input
-                        type="datetime-local"
-                        required
-                        value={newDateTime}
-                        onChange={(e) => setNewDateTime(e.target.value)}
-                        className="mt-1 w-full bg-slate-800 text-white border border-slate-700 rounded px-1.5 py-1 text-xs font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[8px] font-extrabold uppercase text-slate-400">Chủ trì</label>
-                      <select
-                        value={newChair}
-                        onChange={(e) => setNewChair(e.target.value)}
-                        className="mt-1 w-full bg-slate-800 text-white border border-slate-700 rounded px-1.5 py-1 text-xs font-sans"
-                      >
-                        {USERS.map(u => <option key={u.id} value={u.name}>{u.name}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[8px] font-extrabold uppercase text-slate-400">Thư ký</label>
-                      <select
-                        value={newSecretary}
-                        onChange={(e) => setNewSecretary(e.target.value)}
-                        className="mt-1 w-full bg-slate-800 text-white border border-slate-700 rounded px-1.5 py-1 text-xs font-sans"
-                      >
-                        {USERS.map(u => <option key={u.id} value={u.name}>{u.name}</option>)}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[8px] font-extrabold uppercase text-slate-400">Nội dung nghị sự (Agenda)</label>
-                    <textarea
-                      value={newAgenda}
-                      onChange={(e) => setNewAgenda(e.target.value)}
-                      rows={2}
-                      className="mt-1 w-full bg-slate-800 text-white border border-slate-700 rounded px-2 py-1 text-[11px] leading-relaxed resize-y"
-                    />
-                  </div>
-                </div>
-              </form>
-            ) : (
-              <div className="bg-[#1e293b] text-white p-4">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div>
-                    <span className="text-[9px] font-bold text-indigo-400 uppercase tracking-widest leading-none">BIÊN BẢN HỌP GIAO BAN CHI TIẾT</span>
-                    <h2 className="text-sm font-bold text-white mt-1 leading-tight">{activeMeeting.title}</h2>
-                  </div>
-                  
-                  {/* Action row (Sửa & Xóa) */}
-                  <div className="flex items-center gap-1.5">
-                    {perms.canEditDetails && (
-                      <button
-                        type="button"
-                        onClick={() => setIsEditingDetails(true)}
-                        className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-300 hover:text-white bg-slate-800 border border-slate-700 hover:bg-slate-700 px-2 py-1 rounded cursor-pointer transition"
-                      >
-                        <Edit className="w-3.5 h-3.5 text-indigo-400" /> Sửa lịch họp
-                      </button>
-                    )}
-                    {perms.canDelete && (
-                      <button
-                        type="button"
-                        onClick={() => setShowDeleteConfirm(true)}
-                        className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-300 hover:text-white hover:bg-rose-900 bg-slate-800 border border-slate-700 px-2 py-1 rounded cursor-pointer transition"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 text-rose-400" /> Xóa cuộc họp
-                      </button>
-                    )}
-                  </div>
-                </div>
-                
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3 text-[11px] text-slate-300 border-t border-slate-700/60 pt-3">
-                  <div>
-                    <span className="text-slate-400 block text-[9px] uppercase font-bold">Thời gian họp</span>
-                    <span className="font-bold text-slate-100 font-mono">{new Date(activeMeeting.dateTime).toLocaleString('vi-VN')}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[9px] uppercase font-bold">Phòng họp</span>
-                    <span className="font-bold text-slate-100">{activeMeeting.venue}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[9px] uppercase font-bold">Người chủ trì</span>
-                    <span className="font-bold text-slate-100">{activeMeeting.chairperson}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[9px] uppercase font-bold">Người Thư ký</span>
-                    <span className="font-bold text-slate-100">{activeMeeting.secretary}</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Deletion Warning Prompt popover/state overlay */}
-            {showDeleteConfirm && (
-              <div className="bg-rose-50 border-b border-rose-200 p-4 flex flex-col md:flex-row items-center justify-between gap-3 font-sans">
-                <div className="flex items-start gap-2.5">
-                  <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5 animate-bounce" />
-                  <div>
-                    <h5 className="text-[11px] font-extrabold text-rose-900">Xác nhận xóa cuộc họp giao ban?</h5>
-                    <p className="text-[10px] text-rose-700 mt-0.5">Hành động này sẽ xóa toàn bộ chương trình và các ghi chú số vĩnh viễn khỏi Express Server. Bạn có chắc chắn muốn tiếp tục?</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    onClick={() => setShowDeleteConfirm(false)}
-                    className="bg-white border border-rose-200 text-rose-700 hover:bg-rose-100 text-[10px] font-bold px-3 py-1 rounded shadow-xs"
-                  >
-                    Hủy xóa
-                  </button>
-                  <button
-                    onClick={handleDeleteActiveMeeting}
-                    className="bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold px-3 py-1 rounded shadow-xs"
-                  >
-                    Đồng ý xóa
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Agenda section */}
-            <div className="p-3.5 border-b border-slate-150 bg-slate-50/50">
-              <h4 className="text-[10px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1 leading-none">
-                <BookOpen className="w-3.5 h-3.5 text-slate-400" />
-                Nghị sự cuộc họp (Agenda)
+      {/* Create New Meeting Modal */}
+      {isCreating && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-2xl sm:rounded-xl shadow-2xl max-w-lg w-full p-4 sm:p-5 space-y-4 border border-slate-200 max-h-[92vh] sm:max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h4 className="text-sm font-black text-slate-900 uppercase">
+                Lên Lịch Họp Giao Ban Mới
               </h4>
-              <p className="text-[11px] text-slate-700 mt-1 whitespace-pre-line leading-relaxed font-semibold">
-                {activeMeeting.agenda}
-              </p>
+              <button type="button" onClick={() => setIsCreating(false)} className="p-1"><X className="w-4 h-4 text-slate-400" /></button>
             </div>
 
-            {/* Twin panels: Live Notes vs AI Minutes */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-150 flex-1">
-              
-              {/* Box 1: Digital Notes (Ghi chú số RICH TEXT) */}
-              <div className="p-4 flex flex-col space-y-3 min-h-[460px]">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1">
-                    <PenTool className="w-4 h-4 text-indigo-600" />
-                    <h4 className="text-[10px] font-extrabold text-slate-500 uppercase tracking-widest leading-none">
-                      Số tay ghi chép (Rich Editor)
-                    </h4>
-                  </div>
-                  
-                  {/* Editor view toggles */}
-                  <div className="flex rounded-md p-0.5 bg-slate-100 border border-slate-200">
-                    <button
-                      type="button"
-                      onClick={() => setEditorTab('soanthao')}
-                      className={`text-[9px] font-bold px-2 py-0.5 rounded cursor-pointer transition ${
-                        editorTab === 'soanthao' ? 'bg-white shadow-xs text-indigo-700' : 'text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      Bảng soạn
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditorTab('xemtruoc')}
-                      className={`text-[9px] font-bold px-2 py-0.5 rounded cursor-pointer transition ${
-                        editorTab === 'xemtruoc' ? 'bg-white shadow-xs text-indigo-700' : 'text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      Bản xem thử
-                    </button>
-                  </div>
+            <form onSubmit={handleCreateMeeting} className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                  Tiêu đề cuộc họp *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={formTitle}
+                  onChange={(e) => setFormTitle(e.target.value)}
+                  className="w-full p-2.5 border border-slate-200 rounded-lg font-bold text-base sm:text-xs"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                    Thời gian họp *
+                  </label>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={formDateTime}
+                    onChange={(e) => setFormDateTime(e.target.value)}
+                    className="w-full p-2.5 border border-slate-200 rounded-lg font-mono text-sm sm:text-xs"
+                  />
                 </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                    Địa điểm
+                  </label>
+                  <input
+                    type="text"
+                    value={formVenue}
+                    onChange={(e) => setFormVenue(e.target.value)}
+                    className="w-full p-2.5 border border-slate-200 rounded-lg text-base sm:text-xs"
+                  />
+                </div>
+              </div>
 
-                {editorTab === 'soanthao' ? (
-                  <div className="flex-1 flex flex-col space-y-2">
-                    
-                    {/* Rich text formatting bar (Định dạng & Chèn vật tư, Ảnh) */}
-                    <div className="p-1.5 bg-slate-50 border border-slate-205 rounded-md flex flex-wrap items-center gap-1 text-slate-600 relative select-none">
-                      
-                      {/* Bold / Italic / Underline */}
-                      <button
-                        type="button"
-                        onClick={() => insertFormat('**', '**')}
-                        disabled={!perms.canSaveNotes}
-                        className="p-1 hover:bg-white hover:text-indigo-600 rounded cursor-pointer border border-transparent hover:border-slate-200 disabled:opacity-40"
-                        title="In đậm (CTRL+B)"
-                      >
-                        <Bold className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => insertFormat('*', '*')}
-                        disabled={!perms.canSaveNotes}
-                        className="p-1 hover:bg-white hover:text-indigo-600 rounded cursor-pointer border border-transparent hover:border-slate-200 disabled:opacity-40"
-                        title="In nghiêng (CTRL+I)"
-                      >
-                        <Italic className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => insertFormat('<u>', '</u>')}
-                        disabled={!perms.canSaveNotes}
-                        className="p-1 hover:bg-white hover:text-indigo-600 rounded cursor-pointer border border-transparent hover:border-slate-200 disabled:opacity-40"
-                        title="Gạch chân"
-                      >
-                        <Underline className="w-3.5 h-3.5" />
-                      </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                    Chủ trì
+                  </label>
+                  <input
+                    type="text"
+                    value={formChairperson}
+                    onChange={(e) => setFormChairperson(e.target.value)}
+                    className="w-full p-2.5 border border-slate-200 rounded-lg text-base sm:text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                    Thư ký
+                  </label>
+                  <input
+                    type="text"
+                    value={formSecretary}
+                    onChange={(e) => setFormSecretary(e.target.value)}
+                    className="w-full p-2.5 border border-slate-200 rounded-lg text-base sm:text-xs"
+                  />
+                </div>
+              </div>
 
-                      <div className="h-4 w-px bg-slate-200 mx-0.5" />
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                  Chương trình họp (Agenda)
+                </label>
+                <textarea
+                  value={formAgenda}
+                  onChange={(e) => setFormAgenda(e.target.value)}
+                  rows={3}
+                  className="w-full p-2.5 border border-slate-200 rounded-lg text-sm sm:text-xs"
+                  placeholder="1. Báo cáo tình hình chuyên môn..."
+                />
+              </div>
 
-                      {/* Headings */}
-                      <button
-                        type="button"
-                        onClick={() => insertFormat('\n# ', '')}
-                        disabled={!perms.canSaveNotes}
-                        className="p-1 hover:bg-white hover:text-indigo-600 rounded font-bold text-[10px] cursor-pointer border border-transparent hover:border-slate-200 disabled:opacity-40"
-                        title="Tiêu đề lớn 1"
-                      >
-                        H1
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => insertFormat('\n## ', '')}
-                        disabled={!perms.canSaveNotes}
-                        className="p-1 hover:bg-white hover:text-indigo-600 rounded font-bold text-[10px] cursor-pointer border border-transparent hover:border-slate-200 disabled:opacity-40"
-                        title="Tiêu đề lớn 2"
-                      >
-                        H2
-                      </button>
-
-                      <div className="h-4 w-px bg-slate-200 mx-0.5" />
-
-                      {/* Checkboxes Checklist & Bullets */}
-                      <button
-                        type="button"
-                        onClick={() => insertFormat('\n- [ ] ', '')}
-                        disabled={!perms.canSaveNotes}
-                        className="p-1 hover:bg-white hover:text-indigo-600 rounded cursor-pointer border border-transparent hover:border-slate-200 disabled:opacity-40 flex items-center gap-0.5"
-                        title="Danh sách nhiệm vụ (Checklist)"
-                      >
-                        <CheckSquare className="w-3.5 h-3.5 text-emerald-600" />
-                        <span className="text-[8px] font-extrabold uppercase text-slate-555">Checklist</span>
-                      </button>
-                      
-                      <button
-                        type="button"
-                        onClick={() => insertFormat('\n- ', '')}
-                        disabled={!perms.canSaveNotes}
-                        className="p-1 hover:bg-white hover:text-indigo-600 rounded cursor-pointer border border-transparent hover:border-slate-200 disabled:opacity-40"
-                        title="Gạch đầu dòng"
-                      >
-                        <List className="w-3.5 h-3.5" />
-                      </button>
-
-                      <div className="h-4 w-px bg-slate-200 mx-0.5" />
-
-                      {/* Quick Medical Templates Trigger */}
-                      <div className="relative">
-                        <button
-                          type="button"
-                          disabled={!perms.canSaveNotes}
-                          onClick={() => {
-                            setShowTemplateMenu(!showTemplateMenu);
-                            setShowImagePresets(false);
-                          }}
-                          className="px-2 py-1 text-[8.5px] font-extrabold uppercase bg-slate-100 hover:bg-white text-indigo-700 rounded border border-slate-200 disabled:opacity-40 inline-flex items-center gap-0.5 cursor-pointer"
-                        >
-                          Checklist Mẫu <ChevronDown className="w-2.5 h-2.5 pointer-events-none" />
-                        </button>
-                        
-                        {showTemplateMenu && (
-                          <div className="absolute top-7 left-0 z-30 w-56 bg-white border border-slate-210 rounded shadow-lg p-1 space-y-1">
-                            <div className="p-1 text-[8px] font-extrabold uppercase text-slate-400 border-b border-slate-100">Chọn mẫu chuyên khoa</div>
-                            {medicalChecklistTemplates.map((tpl, i) => (
-                              <button
-                                key={i}
-                                type="button"
-                                onClick={() => {
-                                  insertFormat(tpl.text, '');
-                                  setShowTemplateMenu(false);
-                                }}
-                                className="w-full text-left p-1.5 hover:bg-indigo-50 text-[10px] font-semibold text-slate-700 rounded cursor-pointer transition block truncate"
-                              >
-                                {tpl.title}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Clinical Preset Images Trigger */}
-                      <div className="relative">
-                        <button
-                          type="button"
-                          disabled={!perms.canSaveNotes}
-                          onClick={() => {
-                            setShowImagePresets(!showImagePresets);
-                            setShowTemplateMenu(false);
-                          }}
-                          className="px-2 py-1 text-[8.5px] font-extrabold uppercase bg-amber-50 hover:bg-amber-100 text-amber-700 rounded border border-amber-200 disabled:opacity-40 inline-flex items-center gap-0.5 cursor-pointer"
-                        >
-                          <ImageIcon className="w-3 h-3 text-amber-600 shrink-0" /> Chèn ảnh y khoa <ChevronDown className="w-2.5 h-2.5 pointer-events-none" />
-                        </button>
-
-                        {showImagePresets && (
-                          <div className="absolute top-7 left-0 z-40 w-64 bg-white border border-slate-200 rounded-lg shadow-xl p-2.5 space-y-2 max-h-80 overflow-y-auto">
-                            <div className="flex items-center justify-between border-b border-slate-100 pb-1">
-                              <span className="text-[9px] font-extrabold uppercase text-slate-500">Chèn Bản Vụ Cận Lâm Sàng</span>
-                              <button type="button" onClick={() => setShowImagePresets(false)} className="text-slate-400 hover:text-slate-600"><X className="w-3 h-3" /></button>
-                            </div>
-                            <p className="text-[8.5px] text-slate-400 leading-normal">Nhấp vào một mẫu ảnh lâm sàng thực tế để chèn vào vị trí nhập văn bản hiện tại:</p>
-                            
-                            <div className="grid grid-cols-2 gap-1.5">
-                              {medicalImagePresets.map((img, index) => (
-                                <div
-                                  key={index}
-                                  onClick={() => {
-                                    insertFormat(`\n![${img.name}](${img.url})\n_${img.desc}_\n`, '');
-                                    setShowImagePresets(false);
-                                  }}
-                                  className="border border-slate-200 rounded p-1 hover:border-indigo-500 hover:bg-indigo-50/20 cursor-pointer transition flex flex-col text-left space-y-1"
-                                >
-                                  <img referrerPolicy="no-referrer" src={img.url} alt={img.name} className="w-full h-12 object-cover rounded" />
-                                  <span className="text-[8px] font-bold text-slate-800 truncate leading-none block">{img.name.replace('🖼️ ', '')}</span>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                    </div>
-
-                    <textarea
-                      id="digital-notes-textarea"
-                      value={notesText}
-                      onKeyDown={handleKeyDown}
-                      onChange={(e) => setNotesText(e.target.value)}
-                      onFocus={() => setIsNotesFocused(true)}
-                      onBlur={() => setIsNotesFocused(false)}
-                      disabled={!perms.canSaveNotes}
-                      placeholder={
-                        perms.canSaveNotes
-                          ? "Ghi chép nhanh các quyết định y khoa, kiểm chuẩn trang thiết bị y tế hoặc ca bệnh khó... Sử dụng các công cụ định dạng ở trên để biên soạn ghi chú số hoặc chèn ảnh / checklist."
-                          : "Bạn không có quyền sửa sổ tay ghi chép này. Chỉ Admin, người tạo, chủ trì mới được phép sửa."
-                      }
-                      className="w-full flex-1 border border-slate-205 rounded-lg p-2.5 text-xs focus:ring-1 focus:ring-indigo-500 focus:outline-none min-h-[240px] leading-relaxed resize-none bg-slate-50/15 hover:bg-white focus:bg-white transition"
-                    />
-
-                    {perms.canSaveNotes && (
-                      <div className="flex items-center gap-1.5 select-none pt-1">
-                        <button
-                          type="button"
-                          onClick={handleSaveNotesOnly}
-                          className={`flex-1 inline-flex items-center justify-center gap-1 px-4 py-1.5 rounded font-bold text-xs transition cursor-pointer border shadow-xs ${
-                            notesSavedSuccess 
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300' 
-                              : 'bg-slate-100 hover:bg-slate-200 hover:text-indigo-950 text-slate-700 border-slate-210'
-                          }`}
-                        >
-                          <CheckCircle className={`w-4 h-4 shrink-0 transition-transform duration-300 ${notesSavedSuccess ? 'text-emerald-600 scale-110' : 'text-slate-400'}`} />
-                          {notesSavedSuccess ? '✓ Đã lưu thành công!' : 'Lưu Ghi Chú Số'}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setNotesText(p => p + '\n\n**[Sự cố ghi nhận thêm]:** ');
-                            insertFormat('', '');
-                          }}
-                          className="px-3 py-1.5 bg-slate-50 text-slate-655 font-bold hover:bg-slate-105 rounded text-xs border border-slate-200 shrink-0"
-                        >
-                          + Ghi nhận sự cố
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex-1 border border-slate-205 rounded-lg p-3 bg-white overflow-y-auto max-h-[360px] shadow-inner text-slate-800 text-[11px] leading-relaxed markdown-container select-text prose prose-sm max-w-none">
-                    {notesText ? (
-                      <MarkdownRenderer content={notesText} />
-                    ) : (
-                      <div className="flex flex-col items-center justify-center h-full text-center py-16 space-y-1 text-slate-400">
-                        <PenTool className="w-5 h-5 text-slate-300" />
-                        <p className="text-xs font-bold font-mono">Bản Xem Thử Trống</p>
-                        <p className="text-[10px] text-slate-400">Hãy nhập ghi chép hoặc chèn ảnh cận lâm sàng ở tab 'Bảng soạn' để xem trước ở đây.</p>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Automation trigger button */}
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={triggerAIGenerate}
-                  disabled={isGeneratingAI || !notesText}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-50 dark:disabled:bg-indigo-950/30 text-white disabled:text-indigo-600 dark:disabled:text-indigo-400 font-extrabold text-xs shadow-sm shadow-indigo-100 disabled:opacity-100 transition cursor-pointer border border-transparent disabled:border-indigo-200 dark:disabled:border-indigo-900/50"
+                  onClick={() => setIsCreating(false)}
+                  className="min-h-[40px] px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg"
                 >
-                  {isGeneratingAI ? (
-                    <>
-                      <Cpu className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400" />
-                      AI đang đồng bộ dữ liệu & tổng hợp...
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-4 h-4 text-amber-300 animate-pulse" />
-                      AI tự động hóa biên bản mẫu HIS
-                    </>
-                  )}
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[40px] px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-xs"
+                >
+                  Khởi tạo cuộc họp
                 </button>
               </div>
-
-              {/* Box 2: Automated minutes (Biên bản AI) */}
-              <div className="p-4 flex flex-col space-y-3 min-h-[460px] bg-slate-50/30">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1">
-                    <FileText className="w-4 h-4 text-emerald-600" />
-                    <h4 className="text-[10px] font-extrabold text-slate-500 uppercase tracking-widest leading-none">
-                      Biên bản hành chính (AI HIS)
-                    </h4>
-                  </div>
-                  {activeMeeting.minutes && (
-                    <button
-                      onClick={copyMinutesToClipboard}
-                      className="inline-flex items-center gap-1 text-[9px] font-extrabold text-indigo-600 hover:text-indigo-800 bg-indigo-50 border border-indigo-200 rounded px-2 py-0.5 cursor-pointer transition"
-                    >
-                      {copied ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-600" />
-                          Đã sao chép
-                        </>
-                      ) : (
-                        <>
-                          <ClipboardCopy className="w-3 h-3" />
-                          Sao chép sổ họp
-                        </>
-                      )}
-                    </button>
-                  )}
-                </div>
-
-                <div className="border border-slate-205 bg-white rounded-lg p-3.5 flex-1 overflow-y-auto max-h-[380px] shadow-inner text-slate-800 text-[11px] leading-relaxed markdown-container font-medium">
-                  {activeMeeting.minutes ? (
-                    <MarkdownRenderer content={activeMeeting.minutes} />
-                  ) : (
-                    <div className="flex flex-col items-center justify-center h-full text-center py-16 space-y-1.5 select-none">
-                      <Cpu className="w-6 h-6 text-slate-300" />
-                      <p className="text-xs font-bold text-slate-500">Chưa tạo biên bản liên kết</p>
-                      <p className="text-[10px] text-slate-400 px-4 leading-relaxed">Bộ não AI sẽ gộp số liệu chuyên môn ngày họp (kết xuất từ báo cáo khoa) cùng sổ tay ghi chép lâm sàng của bác sĩ để xuất chuẩn biểu mẫu nội quy ngành y.</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-            </div>
+            </form>
           </div>
-        ) : (
-          <div className="bg-white p-8 rounded-lg border border-slate-200/80 text-center text-slate-400 py-24 flex flex-col items-center gap-2 shadow-xs select-none">
-            <Clock className="w-10 h-10 text-slate-200" />
-            <h5 className="text-xs font-bold text-slate-500 font-sans">ỨNG DỤNG QUẢN LÝ GIAO BAN</h5>
-            <p className="text-[10px] text-slate-405 leading-relaxed">Hãy lựa chọn một phiên sổ họp sẵn có ở cột trái, hoặc nhấp vào lệnh "Lên lịch họp" để tạo một phiên giao ban mới.</p>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
+
     </div>
   );
 }

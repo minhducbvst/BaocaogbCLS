@@ -20,7 +20,10 @@ import {
   Trash2,
   CheckCircle2,
   Info,
-  AlertCircle
+  AlertCircle,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { formatDateToDDMMYYYY } from '../utils/date';
 
@@ -48,6 +51,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [viewTab, setViewTab] = useState<'all' | 'mine' | 'assigned'>('all');
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
 
   // Selected report details state
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
@@ -434,13 +438,13 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[600px] text-slate-800">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 min-h-[600px] text-slate-800">
       
       {/* LEFT SIDEBAR: FILTERS & QUICK CONTROLS (3 Cols) */}
       <div className="lg:col-span-3 flex flex-col space-y-4">
         
         {/* Statistics & Quick Actions Card */}
-        <div className="bg-white border border-slate-205 rounded-xl p-4 shadow-3xs space-y-4">
+        <div className="bg-white border border-slate-205 rounded-xl p-3.5 sm:p-4 shadow-3xs space-y-3.5 sm:space-y-4">
           <div className="flex flex-col space-y-3">
             <div className="space-y-0.5">
               <h2 className="text-[13.5px] font-black uppercase text-slate-900 tracking-tight flex items-center gap-1.5">
@@ -460,7 +464,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                   setNewContent('');
                 }
               }}
-              className="cursor-pointer w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-black rounded-lg text-white bg-indigo-600 hover:bg-indigo-700 shadow-3xs transition active:scale-98"
+              className="cursor-pointer w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs sm:text-[11px] font-black rounded-lg text-white bg-indigo-600 hover:bg-indigo-700 shadow-3xs transition active:scale-98"
             >
               <Plus className="w-4 h-4" />
               Gửi báo cáo / ý kiến
@@ -470,45 +474,59 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
           <hr className="border-slate-100" />
 
           {/* Quick tab filters */}
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[8.5px] font-black uppercase text-slate-400 tracking-wider">Nhóm hiển thị</span>
-            <button
-              onClick={() => setViewTab('all')}
-              className={`w-full text-left px-3 py-2 text-[11.5px] font-bold rounded-lg transition ${
-                viewTab === 'all' 
-                  ? 'bg-indigo-50 text-indigo-750 border-l-4 border-indigo-650' 
-                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
-              }`}
-            >
-              Tất cả ({reports.length})
-            </button>
-            <button
-              onClick={() => setViewTab('mine')}
-              className={`w-full text-left px-3 py-2 text-[11.5px] font-bold rounded-lg transition ${
-                viewTab === 'mine' 
-                  ? 'bg-indigo-50 text-indigo-750 border-l-4 border-indigo-650' 
-                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
-              }`}
-            >
-              Tôi gửi ({reports.filter(r => r.submittedById === currentUser.id).length})
-            </button>
-            <button
-              onClick={() => setViewTab('assigned')}
-              className={`w-full text-left px-3 py-2 text-[11.5px] font-bold rounded-lg transition ${
-                viewTab === 'assigned' 
-                  ? 'bg-indigo-50 text-indigo-750 border-l-4 border-indigo-650' 
-                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
-              }`}
-            >
-              Tôi được giao ({reports.filter(r => r.assignedTask?.assigneeId === currentUser.id).length})
-            </button>
+          <div className="space-y-1.5">
+            <span className="text-[8.5px] font-black uppercase text-slate-400 tracking-wider block">Nhóm hiển thị</span>
+            <div className="grid grid-cols-3 lg:flex lg:flex-col gap-1.5">
+              <button
+                onClick={() => setViewTab('all')}
+                className={`w-full text-center lg:text-left px-2 lg:px-3 py-2 text-[11px] lg:text-[11.5px] font-bold rounded-lg transition ${
+                  viewTab === 'all' 
+                    ? 'bg-indigo-50 text-indigo-750 border border-indigo-200 lg:border-0 lg:border-l-4 lg:border-indigo-650' 
+                    : 'text-slate-500 hover:text-slate-800 bg-slate-50/60 lg:bg-transparent hover:bg-slate-50'
+                }`}
+              >
+                Tất cả ({reports.length})
+              </button>
+              <button
+                onClick={() => setViewTab('mine')}
+                className={`w-full text-center lg:text-left px-2 lg:px-3 py-2 text-[11px] lg:text-[11.5px] font-bold rounded-lg transition ${
+                  viewTab === 'mine' 
+                    ? 'bg-indigo-50 text-indigo-750 border border-indigo-200 lg:border-0 lg:border-l-4 lg:border-indigo-650' 
+                    : 'text-slate-500 hover:text-slate-800 bg-slate-50/60 lg:bg-transparent hover:bg-slate-50'
+                }`}
+              >
+                Tôi gửi ({reports.filter(r => r.submittedById === currentUser.id).length})
+              </button>
+              <button
+                onClick={() => setViewTab('assigned')}
+                className={`w-full text-center lg:text-left px-2 lg:px-3 py-2 text-[11px] lg:text-[11.5px] font-bold rounded-lg transition ${
+                  viewTab === 'assigned' 
+                    ? 'bg-indigo-50 text-indigo-750 border border-indigo-200 lg:border-0 lg:border-l-4 lg:border-indigo-650' 
+                    : 'text-slate-500 hover:text-slate-800 bg-slate-50/60 lg:bg-transparent hover:bg-slate-50'
+                }`}
+              >
+                Được giao ({reports.filter(r => r.assignedTask?.assigneeId === currentUser.id).length})
+              </button>
+            </div>
           </div>
 
-          <hr className="border-slate-100" />
+          <button
+            type="button"
+            onClick={() => setShowMobileFilters(!showMobileFilters)}
+            className="lg:hidden w-full min-h-[40px] flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700"
+          >
+            <span className="flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" />
+              Bộ lọc tìm kiếm & chuyên mục
+            </span>
+            {showMobileFilters ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
+          </button>
+
+          <hr className="border-slate-100 hidden lg:block" />
 
           {/* Detailed filters form */}
-          <div className="space-y-3 pt-1">
-            <span className="text-[8.5px] font-black uppercase text-slate-400 tracking-wider block mb-1.5">Bộ lọc chuyên sâu</span>
+          <div className={`${showMobileFilters ? 'block' : 'hidden lg:block'} space-y-3 pt-1`}>
+            <span className="text-[8.5px] font-black uppercase text-slate-400 tracking-wider hidden lg:block mb-1.5">Bộ lọc chuyên sâu</span>
             
             {/* Search */}
             <div className="relative mb-3">
@@ -585,7 +603,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
       <div className="lg:col-span-9 flex flex-col space-y-4 animate-fade-in">
         
         {/* Reports Grid container with max-height and custom scrollbar */}
-        <div className="flex-1 overflow-y-auto max-h-[760px] pr-1.5 space-y-3">
+        <div className="lg:flex-1 lg:overflow-y-auto lg:max-h-[760px] lg:pr-1.5 space-y-3">
           {isLoading ? (
             <div className="p-16 text-center space-y-3 bg-white border border-slate-200 rounded-xl">
               <Loader2 className="w-7 h-7 animate-spin text-indigo-600 mx-auto" />
@@ -702,17 +720,17 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
       {/* FLOATING DETAIL POP-UP WINDOW (CỬA SỔ NỔI OVERLAY MODAL) */}
       {showDetailModal && selectedReport && createPortal(
         <div 
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-xs animate-fade-in"
+          className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/65 backdrop-blur-xs animate-fade-in"
           onClick={() => setShowDetailModal(false)}
         >
           <div 
-            className="bg-white rounded-2xl shadow-xl border border-slate-200/90 w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-zoom-in"
+            className="bg-white rounded-t-2xl sm:rounded-2xl shadow-xl border border-slate-200/90 w-full max-w-4xl max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden animate-zoom-in"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Top Header */}
-            <div className="flex items-center justify-between border-b border-slate-150 px-5 py-4 bg-slate-50/85">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-black uppercase text-slate-400 tracking-wider">Phiếu xử lý sự việc</span>
+            <div className="flex items-center justify-between border-b border-slate-150 px-4 sm:px-5 py-3 sm:py-4 bg-slate-50/85 gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0">
+                <span className="text-[11px] font-black uppercase text-slate-400 tracking-wider hidden sm:inline">Phiếu xử lý sự việc</span>
                 <span className={`text-[9px] font-extrabold px-2 py-0.5 rounded border ${getCategoryBadge(selectedReport.category).bg}`}>
                   {getCategoryBadge(selectedReport.category).text}
                 </span>
@@ -720,15 +738,15 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                   {getStatusBadge(selectedReport.status).text}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 {canDelete && (
                   <button
                     type="button"
                     onClick={(e) => handleDeleteReport(selectedReport.id, e)}
-                    className="mr-1.5 inline-flex items-center gap-1 px-3 py-1.5 text-xs font-black rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 hover:border-rose-300 transition cursor-pointer shadow-3xs"
+                    className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-xs font-black rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 hover:border-rose-300 transition cursor-pointer shadow-3xs"
                   >
                     <Trash2 className="w-3.5 h-3.5 animate-pulse" />
-                    Xóa ý kiến
+                    <span className="hidden sm:inline">Xóa ý kiến</span>
                   </button>
                 )}
                 <button 
@@ -742,7 +760,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
             </div>
 
             {/* Scrollable details wrapper */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-6 custom-scrollbar">
               
               {/* Main headers */}
               <div className="border-b border-slate-100 pb-4 space-y-2">
@@ -980,15 +998,15 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                   <input
                     type="text"
                     required
-                    placeholder="Gửi tin nhắn hoặc ý kiến đóng góp thảo luận..."
+                    placeholder="Gửi tin nhắn hoặc ý kiến đóng góp..."
                     value={newCommentText}
                     onChange={(e) => setNewCommentText(e.target.value)}
-                    className="flex-1 text-xs border border-slate-200 rounded-lg px-3.5 py-2.5 focus:ring-1 focus:ring-indigo-500 focus:outline-none focus:bg-white bg-slate-50 transition-all font-semibold"
+                    className="flex-1 min-h-[44px] text-base sm:text-xs border border-slate-200 rounded-lg px-3.5 py-2 focus:ring-1 focus:ring-indigo-500 focus:outline-none focus:bg-white bg-slate-50 transition-all font-semibold"
                   />
                   <button
                     type="submit"
                     disabled={isSendingComment || !newCommentText.trim()}
-                    className="px-4.5 bg-slate-900 border border-slate-950 hover:bg-slate-800 text-white rounded-lg transition-colors cursor-pointer flex items-center justify-center shadow-3xs disabled:opacity-40"
+                    className="px-4 sm:px-4.5 min-h-[44px] bg-slate-900 border border-slate-950 hover:bg-slate-800 text-white rounded-lg transition-colors cursor-pointer flex items-center justify-center shadow-3xs disabled:opacity-40"
                   >
                     <Send className="w-4 h-4" />
                   </button>
@@ -999,15 +1017,15 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
 
             {/* Leadership toolbars action control at bottom of modal */}
             {isLeadership && (
-              <div className="border-t border-slate-200/90 p-5 space-y-3.5 bg-slate-50">
-                <div className="flex gap-3">
+              <div className="border-t border-slate-200/90 p-3.5 sm:p-5 space-y-3 bg-slate-50">
+                <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
                   <button
                     onClick={() => {
                       setShowDirectiveForm(!showDirectiveForm);
                       setShowAssignForm(false);
                       setDirectiveContent('');
                     }}
-                    className={`flex-1 cursor-pointer py-2.5 text-[11px] font-black rounded-lg border transition shadow-4xs flex items-center justify-center gap-1.5 ${
+                    className={`flex-1 min-h-[42px] cursor-pointer py-2.5 text-[11px] font-black rounded-lg border transition shadow-4xs flex items-center justify-center gap-1.5 ${
                       showDirectiveForm 
                         ? 'bg-amber-100 border-amber-305 text-amber-900' 
                         : 'bg-indigo-600 text-white border-indigo-605 hover:bg-indigo-700'
@@ -1025,7 +1043,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                       setTaskDeadline(new Date(Date.now() + 86400000 * 2).toISOString().split('T')[0]); // Default 2 days
                       setTaskAssigneeId(selectedReport.submittedById); // Default assignee is author
                     }}
-                    className={`flex-1 cursor-pointer py-2.5 text-[11px] font-black rounded-lg border transition shadow-4xs flex items-center justify-center gap-1.5 ${
+                    className={`flex-1 min-h-[42px] cursor-pointer py-2.5 text-[11px] font-black rounded-lg border transition shadow-4xs flex items-center justify-center gap-1.5 ${
                       showAssignForm 
                         ? 'bg-emerald-100 border-emerald-305 text-emerald-900' 
                         : 'bg-emerald-600 text-white border-emerald-650 hover:bg-emerald-700'
@@ -1038,7 +1056,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
 
                 {/* Directive issuing form overlay */}
                 {showDirectiveForm && (
-                  <form onSubmit={handleAddDirective} className="bg-white border border-slate-200 p-4.5 rounded-xl space-y-4 shadow-sm animate-zoom-in">
+                  <form onSubmit={handleAddDirective} className="bg-white border border-slate-200 p-3.5 sm:p-4.5 rounded-xl space-y-3.5 shadow-sm animate-zoom-in">
                     <span className="text-[10px] font-black text-slate-805 uppercase tracking-wider block border-b border-slate-100 pb-1 flex items-center gap-1">
                       <Shield className="w-3.5 h-3.5 text-indigo-505" />
                       Ra quyết định hành chính chỉ đạo & kết luận
@@ -1049,7 +1067,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                         <label className="block text-[8.5px] font-bold text-slate-500 uppercase tracking-wide mb-1">
                           Quyết định xét duyệt
                         </label>
-                        <div className="grid grid-cols-4 gap-1.5">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                           {[
                             { value: 'acknowledge', label: 'Ghi nhận ✓' },
                             { value: 'approve', label: 'Phê duyệt ⚬' },
@@ -1213,7 +1231,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
 
       {/* Toast Notice */}
       {customToast && (
-        <div className={`fixed bottom-5 right-5 z-[200] max-w-sm p-4 rounded-xl shadow-xl flex items-center gap-3 animate-slide-in border transition-all duration-300 ${
+        <div className={`fixed bottom-20 md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-[200] sm:max-w-sm p-3.5 sm:p-4 rounded-xl shadow-xl flex items-center gap-3 animate-slide-in border transition-all duration-300 ${
           customToast.type === 'error' 
             ? 'bg-rose-50 text-rose-800 border-rose-200' 
             : customToast.type === 'info'
@@ -1306,14 +1324,14 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
       {/* Floating Create Report Modal (Cửa sổ nổi Tạo kiến nghị mới) */}
       {showAddForm && createPortal(
         <div 
-          className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in text-slate-850"
+          className="fixed inset-0 z-[140] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in text-slate-850"
           onClick={() => {
             if (!isSubmitting) setShowAddForm(false);
           }}
         >
           <form 
             onSubmit={handleCreateReport} 
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl flex flex-col overflow-hidden animate-zoom-in p-6 space-y-4"
+            className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-y-auto animate-zoom-in p-4 sm:p-6 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}
@@ -1327,7 +1345,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                 onClick={() => {
                   if (!isSubmitting) setShowAddForm(false);
                 }} 
-                className="text-slate-400 hover:text-slate-700 hover:bg-slate-100 p-1 rounded-full transition cursor-pointer select-none"
+                className="text-slate-400 hover:text-slate-700 hover:bg-slate-100 p-1.5 rounded-full transition cursor-pointer select-none"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1339,11 +1357,11 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                 <label className="block text-[9.5px] font-black uppercase text-slate-400 tracking-wider mb-2">
                   Phân loại ý kiến
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => setNewCategory('report')}
-                    className={`py-2 px-3 text-xs font-bold rounded-lg border text-center transition cursor-pointer select-none active:scale-98 ${
+                    className={`min-h-[40px] py-2 px-3 text-xs font-bold rounded-lg border text-center transition cursor-pointer select-none active:scale-98 ${
                       newCategory === 'report' 
                         ? 'bg-emerald-500 text-white border-emerald-500 shadow-3xs' 
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -1354,7 +1372,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                   <button
                     type="button"
                     onClick={() => setNewCategory('suggestion')}
-                    className={`py-2 px-3 text-xs font-bold rounded-lg border text-center transition cursor-pointer select-none active:scale-98 ${
+                    className={`min-h-[40px] py-2 px-3 text-xs font-bold rounded-lg border text-center transition cursor-pointer select-none active:scale-98 ${
                       newCategory === 'suggestion' 
                         ? 'bg-indigo-600 text-white border-indigo-600 shadow-3xs' 
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -1365,7 +1383,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                   <button
                     type="button"
                     onClick={() => setNewCategory('request')}
-                    className={`py-2 px-3 text-xs font-bold rounded-lg border text-center transition cursor-pointer select-none active:scale-98 ${
+                    className={`min-h-[40px] py-2 px-3 text-xs font-bold rounded-lg border text-center transition cursor-pointer select-none active:scale-98 ${
                       newCategory === 'request' 
                         ? 'bg-amber-500 text-white border-amber-500 shadow-3xs' 
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -1384,7 +1402,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                   placeholder="Ghi nhận vấn đề / yêu cầu..."
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
-                  className="w-full text-xs border border-slate-200/90 rounded-lg p-2.5 bg-slate-50/20 focus:bg-white focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none transition font-medium"
+                  className="w-full min-h-[42px] text-base sm:text-xs border border-slate-200/90 rounded-lg p-2.5 bg-slate-50/20 focus:bg-white focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none transition font-medium"
                 />
               </div>
 
@@ -1396,7 +1414,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                   placeholder="Mô tả cụ thể sự việc, đề xuất hướng giải quyết..."
                   value={newContent}
                   onChange={(e) => setNewContent(e.target.value)}
-                  className="w-full text-xs border border-slate-200/90 rounded-lg p-2.5 bg-slate-50/20 focus:bg-white focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none transition leading-relaxed font-medium"
+                  className="w-full text-sm sm:text-xs border border-slate-200/90 rounded-lg p-2.5 bg-slate-50/20 focus:bg-white focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 focus:outline-none transition leading-relaxed font-medium"
                 />
               </div>
             </div>

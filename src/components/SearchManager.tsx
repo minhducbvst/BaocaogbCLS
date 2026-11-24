@@ -18,7 +18,9 @@ import {
   Activity,
   ThumbsUp,
   RotateCcw,
-  AlertCircle
+  AlertCircle,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 
 interface SearchManagerProps {
@@ -89,8 +91,9 @@ export default function SearchManager({
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
   const [selectedCategories, setSelectedCategories] = useState<CategoryKey[]>([]);
 
-  // Sorting
+  // Sorting & mobile filter drawer
   const [sortBy, setSortBy] = useState<'date-desc' | 'date-asc' | 'title-asc' | 'cases-desc' | 'status'>('date-desc');
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
 
   // Toggle Category selection
   const handleToggleCategory = (catKey: CategoryKey) => {
@@ -399,7 +402,7 @@ export default function SearchManager({
   return (
     <div id="search-manager-system" className="space-y-4">
       {/* Search Header Banner */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 text-indigo-600 bg-indigo-50 border border-indigo-100 rounded-lg px-2 py-0.5 text-[10px] font-extrabold tracking-wider uppercase">
             <SlidersHorizontal className="w-3 h-3 text-indigo-500" />
@@ -413,10 +416,10 @@ export default function SearchManager({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
           <button 
             onClick={handleResetFilters}
-            className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 border border-slate-200 hover:bg-slate-200 rounded-md px-3 py-1.5 transition cursor-pointer"
+            className="w-full sm:w-auto min-h-[38px] inline-flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 border border-slate-200 hover:bg-slate-200 rounded-md px-3 py-1.5 transition cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Thiết lập lại bộ lọc
@@ -428,7 +431,7 @@ export default function SearchManager({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         
         {/* LEFT COLUMN: CRITERIA FILTERS PANEL (Col-span 4) */}
-        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-4">
+        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 shadow-xs space-y-3.5 sm:space-y-4">
           <div className="flex items-center gap-1.5 border-b border-slate-150 pb-2.5">
             <Filter className="w-4 h-4 text-indigo-500 shrink-0" />
             <span className="text-xs font-black text-slate-800 uppercase tracking-wider">Tiêu chí bộ lọc</span>
@@ -440,21 +443,21 @@ export default function SearchManager({
             <div className="grid grid-cols-3 gap-1 bg-slate-100 p-0.5 rounded-lg text-[10px] font-bold">
               <button 
                 onClick={() => { setSearchTarget('all'); setSelectedStatus('all'); }} 
-                className={`py-1.5 rounded-md text-center transition ${searchTarget === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
+                className={`min-h-[36px] py-1.5 rounded-md text-center transition ${searchTarget === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
               >
                 Tất cả
               </button>
               <button 
                 onClick={() => { setSearchTarget('reports'); setSelectedStatus('all'); }} 
-                className={`py-1.5 rounded-md text-center transition ${searchTarget === 'reports' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
+                className={`min-h-[36px] py-1.5 rounded-md text-center transition ${searchTarget === 'reports' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
               >
                 Kê khai số liệu
               </button>
               <button 
                 onClick={() => { setSearchTarget('meetings'); setSelectedStatus('all'); }} 
-                className={`py-1.5 rounded-md text-center transition ${searchTarget === 'meetings' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
+                className={`min-h-[36px] py-1.5 rounded-md text-center transition ${searchTarget === 'meetings' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
               >
-                Biên bản cuộc họp
+                Biên bản họp
               </button>
             </div>
           </div>
@@ -469,38 +472,51 @@ export default function SearchManager({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={
-                  searchTarget === 'all' ? "Tên báo cáo, dịch vụ lâm sàng, biên bản họp..." :
+                  searchTarget === 'all' ? "Tên báo cáo, dịch vụ lâm sàng, biên bản..." :
                   searchTarget === 'reports' ? "Ví dụ: Siêu âm tim, Xét nghiệm sinh hóa..." :
-                  "Ví dụ: Kế hoạch tuần, Biên bản giao ban, Ghi chú..."
+                  "Ví dụ: Kế hoạch tuần, Biên bản giao ban..."
                 }
-                className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-205 rounded-md text-xs placeholder-slate-400 focus:outline-hidden focus:border-indigo-500 focus:bg-white font-medium transition"
+                className="w-full min-h-[42px] pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-205 rounded-md text-base sm:text-xs placeholder-slate-400 focus:outline-hidden focus:border-indigo-500 focus:bg-white font-medium transition"
               />
             </div>
           </div>
 
-          {/* Date range inputs */}
-          <div className="space-y-1">
-            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Khoảng thời gian tạo lập</label>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-0.5">
-                <span className="text-[9px] font-bold text-slate-400 block">Từ ngày</span>
-                <input 
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full p-1 border border-slate-205 rounded-md bg-slate-50 text-[11px] font-mono font-bold focus:outline-hidden"
-                />
+          <button
+            type="button"
+            onClick={() => setShowMobileFilters(!showMobileFilters)}
+            className="lg:hidden w-full min-h-[40px] flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700"
+          >
+            <span className="flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" />
+              {showMobileFilters ? 'Thu gọn bộ lọc nâng cao' : 'Bộ lọc ngày, nhân sự & chuyên khoa'}
+            </span>
+            {showMobileFilters ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
+          </button>
+
+          <div className={`${showMobileFilters ? 'block' : 'hidden lg:block'} space-y-4`}>
+            {/* Date range inputs */}
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Khoảng thời gian tạo lập</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="space-y-0.5">
+                  <span className="text-[9px] font-bold text-slate-400 block">Từ ngày</span>
+                  <input 
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="w-full p-1.5 border border-slate-205 rounded-md bg-slate-50 text-xs sm:text-[11px] font-mono font-bold focus:outline-hidden"
+                  />
+                </div>
+                <div className="space-y-0.5">
+                  <span className="text-[9px] font-bold text-slate-400 block">Đến ngày</span>
+                  <input 
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="w-full p-1.5 border border-slate-205 rounded-md bg-slate-50 text-xs sm:text-[11px] font-mono font-bold focus:outline-hidden"
+                  />
+                </div>
               </div>
-              <div className="space-y-0.5">
-                <span className="text-[9px] font-bold text-slate-400 block">Đến ngày</span>
-                <input 
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full p-1 border border-slate-205 rounded-md bg-slate-50 text-[11px] font-mono font-bold focus:outline-hidden"
-                />
-              </div>
-            </div>
 
             {/* Cloud Query Loader for Large Dataset Scaling */}
             <div className="pt-1">
@@ -596,14 +612,15 @@ export default function SearchManager({
               Bạn có thể nhập tên cụ thể của một dịch danh mục (ví dụ: "Siêu âm thai", "Clotest") để lọc chính xác những báo cáo ngày có số liệu đã kê khai ca bệnh đó.
             </p>
           </div>
+          </div>
         </div>
 
         {/* RIGHT COLUMN: STATISTICS SUMMARY AND RESULTS LIST (Col-span 8) */}
         <div className="lg:col-span-8 space-y-4">
           
           {/* Quick Metrics from search context */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-900 text-white rounded-xl p-3 shadow-md">
-            <div className="flex items-center gap-2 p-1.5 border-r border-slate-800">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 bg-slate-900 text-white rounded-xl p-2.5 sm:p-3 shadow-md">
+            <div className="flex items-center gap-2 p-1.5 border-r border-b sm:border-b-0 border-slate-800">
               <TrendingUp className="w-5 h-5 text-indigo-400 shrink-0" />
               <div>
                 <span className="text-[9px] text-slate-400 block uppercase font-bold">Tổng kết quả</span>
@@ -611,7 +628,7 @@ export default function SearchManager({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 p-1.5 border-r border-slate-800">
+            <div className="flex items-center gap-2 p-1.5 border-b sm:border-b-0 sm:border-r border-slate-800">
               <FileText className="w-5 h-5 text-emerald-400 shrink-0" />
               <div>
                 <span className="text-[9px] text-slate-400 block uppercase font-bold">Báo cáo số liệu</span>
@@ -622,7 +639,7 @@ export default function SearchManager({
             <div className="flex items-center gap-2 p-1.5 border-r border-slate-800">
               <CalendarDays className="w-5 h-5 text-purple-400 shrink-0" />
               <div>
-                <span className="text-[9px] text-slate-400 block uppercase font-bold">Biên bản cuộc họp</span>
+                <span className="text-[9px] text-slate-400 block uppercase font-bold">Biên bản họp</span>
                 <span className="text-sm font-mono font-bold leading-none">{statsSummary.meetingCount}</span>
               </div>
             </div>
@@ -642,7 +659,7 @@ export default function SearchManager({
               Danh sách kết quả tìm thấy ({searchResults.length})
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs">
+            <div className="flex items-center gap-1.5 text-xs w-full sm:w-auto">
               <span className="text-[10px] text-slate-400 font-extrabold uppercase shrink-0">
                 <ArrowUpDown className="w-3 h-3 text-slate-400 inline mr-1" />
                 Sắp xếp:
@@ -650,7 +667,7 @@ export default function SearchManager({
               <select
                 value={sortBy}
                 onChange={(e: any) => setSortBy(e.target.value)}
-                className="bg-slate-50 border border-slate-205 rounded px-2 py-1 text-[11px] font-bold text-slate-700 focus:outline-hidden"
+                className="flex-1 sm:flex-none bg-slate-50 border border-slate-205 rounded px-2 py-1.5 text-[11px] font-bold text-slate-700 focus:outline-hidden"
               >
                 <option value="date-desc">Thời gian mới xếp trước</option>
                 <option value="date-asc">Thời gian cũ xếp trước</option>

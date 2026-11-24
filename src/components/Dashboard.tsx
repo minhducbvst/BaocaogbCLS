@@ -1298,16 +1298,16 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
       
       {/* FLOATING NOTIFICATION TOAST FOR LATEST REPORTED DATE */}
       {showToast && defaultFullDataDate && (
-        <div className="fixed bottom-5 right-5 z-[9999] max-w-sm w-full bg-slate-900 text-white rounded-xl shadow-2xl border border-slate-800 p-4 animate-fade-in flex items-start gap-3.5 transition-all">
+        <div className="fixed bottom-20 md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-[9999] max-w-sm w-auto sm:w-full bg-slate-900 text-white rounded-xl shadow-2xl border border-slate-800 p-3.5 sm:p-4 animate-fade-in flex items-start gap-3 transition-all">
           <div className="p-2 bg-indigo-600 rounded-lg text-white shrink-0">
             <Bell className="w-4 h-4 text-white" />
           </div>
-          <div className="flex-1 space-y-1">
+          <div className="flex-1 min-w-0 space-y-1">
             <div className="flex items-center justify-between">
               <span className="text-xs font-black text-slate-200 tracking-tight uppercase">Thông báo đồng bộ</span>
               <button 
                 onClick={() => setShowToast(false)}
-                className="text-slate-400 hover:text-white p-0.5 rounded transition cursor-pointer"
+                className="text-slate-400 hover:text-white p-1 rounded transition cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -1325,7 +1325,7 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
       {/* 1. COMPACT TITLE BANNER & DYNAMIC CRITERIA SELECTOR DECK (MERGED COHESIVELY) */}
       <div className="bg-white border border-slate-200 rounded-xl shadow-3xs overflow-hidden">
         {/* Unified Card Header */}
-        <div className="px-5 py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-slate-100">
+        <div className="px-3.5 py-3.5 sm:px-5 sm:py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-4 border-b border-slate-100">
           <div className="space-y-1.5 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex items-center gap-1.5 text-emerald-600 bg-emerald-50 border border-emerald-100 rounded-lg px-2.5 py-0.5 text-[9.5px] font-black tracking-wider uppercase">
@@ -1396,8 +1396,8 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
 
         {/* Filters Body */}
         {showFilters && (
-          <div className="p-5 space-y-4 animate-fade-in bg-slate-50/40 border-b border-slate-100">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          <div className="p-3.5 sm:p-5 space-y-4 animate-fade-in bg-slate-50/40 border-b border-slate-100">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-stretch">
               
               {/* LEFT COLUMN: PERIOD & TIME CONFIGURATION */}
               <div className="lg:col-span-7 space-y-4 flex flex-col justify-between">
@@ -1414,40 +1414,40 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
                       <label className="text-[10px] font-bold text-slate-400 selector-label uppercase tracking-widest block">
                         Mốc thời gian thống nhất
                       </label>
-                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-0.5 bg-slate-100 p-0.5 rounded-lg text-[10px] font-bold text-slate-500">
+                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-1 sm:gap-0.5 bg-slate-100 p-1 sm:p-0.5 rounded-lg text-[11px] sm:text-[10px] font-bold text-slate-500">
                         <button
                           onClick={() => setTimePreset('day')}
-                          className={`py-1.5 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'day' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
+                          className={`py-2 sm:py-1.5 min-h-[36px] sm:min-h-0 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'day' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
                         >
                           Theo ngày
                         </button>
                         <button
                           onClick={() => setTimePreset('all')}
-                          className={`py-1.5 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'all' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
+                          className={`py-2 sm:py-1.5 min-h-[36px] sm:min-h-0 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'all' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
                         >
                           Tất cả
                         </button>
                         <button
                           onClick={() => setTimePreset('firstHalf')}
-                          className={`py-1.5 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'firstHalf' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
+                          className={`py-2 sm:py-1.5 min-h-[36px] sm:min-h-0 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'firstHalf' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
                         >
                           Nửa đầu
                         </button>
                         <button
                           onClick={() => setTimePreset('secondHalf')}
-                          className={`py-1.5 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'secondHalf' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
+                          className={`py-2 sm:py-1.5 min-h-[36px] sm:min-h-0 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'secondHalf' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
                         >
                           Nửa cuối
                         </button>
                         <button
                           onClick={() => setTimePreset('last7')}
-                          className={`py-1.5 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'last7' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
+                          className={`py-2 sm:py-1.5 min-h-[36px] sm:min-h-0 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'last7' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
                         >
                           Theo tuần
                         </button>
                         <button
                           onClick={() => setTimePreset('custom')}
-                          className={`py-1.5 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'custom' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
+                          className={`py-2 sm:py-1.5 min-h-[36px] sm:min-h-0 rounded-md text-center transition cursor-pointer select-none ${timePreset === 'custom' ? 'bg-white text-slate-900 shadow-3xs font-bold' : 'text-slate-500 hover:text-slate-900'}`}
                         >
                           Tùy chỉnh
                         </button>
@@ -1521,7 +1521,7 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
                     </div>
                   </div>
                 ) : (
-                  <div className="bg-slate-50/70 border border-slate-200/50 rounded-xl p-3 grid grid-cols-2 gap-3">
+                  <div className="bg-slate-50/70 border border-slate-200/50 rounded-xl p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
                       <span className="text-[10.5px] font-bold text-slate-400 uppercase tracking-widest block">Từ ngày</span>
                       <input
@@ -1531,7 +1531,7 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
                           setStartDate(e.target.value);
                           setTimePreset('custom');
                         }}
-                        className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white text-xs font-mono font-bold text-slate-700 focus:outline-hidden focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/10 transition"
+                        className="w-full px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 border border-slate-200 rounded-lg bg-white text-xs font-mono font-bold text-slate-700 focus:outline-hidden focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/10 transition"
                       />
                     </div>
                     <div className="space-y-1">
@@ -1543,7 +1543,7 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
                           setEndDate(e.target.value);
                           setTimePreset('custom');
                         }}
-                        className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white text-xs font-mono font-bold text-slate-700 focus:outline-hidden focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/10 transition"
+                        className="w-full px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 border border-slate-200 rounded-lg bg-white text-xs font-mono font-bold text-slate-700 focus:outline-hidden focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/10 transition"
                       />
                     </div>
                   </div>
@@ -1563,11 +1563,11 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
                     <label className="text-[10px] font-bold text-slate-400 selector-label uppercase tracking-widest block">
                       Khoa phòng / Buồng khám chuyên khoa (Chọn một hoặc nhiều)
                     </label>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap gap-1.5">
                       <button
                         type="button"
                         onClick={() => setSelectedDepartments(['all'])}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer select-none border ${
+                        className={`shrink-0 whitespace-nowrap px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-lg text-xs font-extrabold transition cursor-pointer select-none border ${
                           selectedDepartments.includes('all')
                             ? 'bg-slate-900 border-slate-900 text-white shadow-sm'
                             : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-650'
@@ -1603,7 +1603,7 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
                             key={cat.key}
                             type="button"
                             onClick={handleToggle}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer select-none border ${
+                            className={`shrink-0 whitespace-nowrap px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-lg text-xs font-extrabold transition cursor-pointer select-none border ${
                               isSelected
                                 ? activeStyles
                                 : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-650'
@@ -1665,7 +1665,7 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
       </div>
 
       {/* Full Detailed Procedure Statistics Table - Repositioned by User Request */}
-      <div id="procedures-statistics-table" className="bg-white p-5 rounded-xl border border-slate-200 space-y-4 shadow-3xs">
+      <div id="procedures-statistics-table" className="bg-white p-3.5 sm:p-5 rounded-xl border border-slate-200 space-y-4 shadow-3xs">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-150 pb-3">
           <div className="space-y-1">
             <h3 className="text-xs font-black text-slate-850 flex items-center gap-1.5 uppercase tracking-wide">
@@ -1737,7 +1737,7 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
                       className="fixed inset-0 z-10" 
                       onClick={() => setIsColMenuOpen(false)} 
                     />
-                    <div className="absolute right-0 mt-1.5 w-56 rounded-xl border border-slate-200 bg-white p-3 shadow-lg z-20 space-y-2 text-left">
+                    <div className="absolute right-0 mt-1.5 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3 shadow-lg z-20 space-y-2 text-left">
                       <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest border-b border-slate-100 pb-1.5 mb-1.5">
                         Thiết lập cột hiển thị
                       </div>
@@ -1826,7 +1826,162 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
           </div>
         </div>
 
-        <div className="overflow-x-auto border-2 border-slate-300 rounded-xl bg-slate-50/10 shadow-sm">
+        {/* Mobile Card View for Detailed Procedure Statistics */}
+        <div className="md:hidden space-y-2.5">
+          {searchedTableData.length === 0 ? (
+            <div className="text-center py-8 px-4 text-xs text-slate-400 font-semibold bg-slate-50/70 rounded-xl border border-slate-200 italic">
+              Không tìm thấy danh mục kỹ thuật hoặc không có dữ liệu phù hợp với bộ lọc hiện tại.
+            </div>
+          ) : (
+            <>
+              {searchedTableData.map((item, index) => {
+                const categoryInfo = CATEGORIES.find(c => c.key === item.category);
+                const isHighestIncrease = growthMetrics.highestIncreaseId !== null && item.id === growthMetrics.highestIncreaseId;
+                const isHighestDecrease = growthMetrics.highestDecreaseId !== null && item.id === growthMetrics.highestDecreaseId;
+                const prevTotal = previousStats ? (previousStats.stats?.procedureMap[item.id]?.count || 0) : 0;
+                const prices = ESTIMATE_PRICES[item.category as keyof typeof ESTIMATE_PRICES] || { bh: 0, nd: 0 };
+                const revenue = (item.bh * (prices.bh || 0)) + (item.nd * (prices.nd || 0));
+
+                let changeText = '-';
+                let changeColor = 'text-slate-400 bg-slate-50 border-slate-200';
+                let trendIcon = '';
+
+                if (prevTotal === 0) {
+                  if (item.total > 0) {
+                    changeText = '+100%';
+                    changeColor = 'text-emerald-700 bg-emerald-50 border-emerald-200';
+                    trendIcon = '▲ ';
+                  } else {
+                    changeText = '0%';
+                  }
+                } else {
+                  const pct = ((item.total - prevTotal) / prevTotal) * 100;
+                  if (pct > 0) {
+                    changeText = `+${pct.toFixed(1)}%`;
+                    changeColor = 'text-emerald-700 bg-emerald-50 border-emerald-200';
+                    trendIcon = '▲ ';
+                  } else if (pct < 0) {
+                    changeText = `${pct.toFixed(1)}%`;
+                    changeColor = 'text-rose-700 bg-rose-50 border-rose-200';
+                    trendIcon = '▼ ';
+                  } else {
+                    changeText = '0%';
+                    changeColor = 'text-slate-600 bg-slate-50 border-slate-200';
+                    trendIcon = '— ';
+                  }
+                }
+
+                let catColorClass = 'bg-slate-100 text-slate-800 border-slate-200';
+                if (item.category === 'sieuAm') catColorClass = 'bg-amber-50 text-amber-900 border-amber-200';
+                else if (item.category === 'noiSoi') catColorClass = 'bg-emerald-50 text-emerald-900 border-emerald-200';
+                else if (item.category === 'xQuang') catColorClass = 'bg-blue-50 text-blue-900 border-blue-200';
+                else if (item.category === 'dienTimLHN') catColorClass = 'bg-purple-50 text-purple-900 border-purple-200';
+                else if (item.category === 'xetNghiem') catColorClass = 'bg-cyan-50 text-cyan-900 border-cyan-200';
+
+                const avgPerDayStr = item.total === 0 ? '-' : (item.total / Math.max(activeFilteredReports.length, 1)).toLocaleString('vi-VN', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+
+                return (
+                  <div key={`mob-stat-${item.id}`} className="bg-white border border-slate-200 rounded-xl p-3 space-y-2.5 shadow-2xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span className="shrink-0 mt-0.5">
+                          {isHighestIncrease ? (
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] font-black shadow-xs">★</span>
+                          ) : isHighestDecrease ? (
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-500 text-white text-[10px] font-black shadow-xs">★</span>
+                          ) : (
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-slate-100 text-slate-600 font-mono text-[10px] font-bold">{index + 1}</span>
+                          )}
+                        </span>
+                        <h4 className="text-xs font-extrabold text-slate-900 leading-snug">{item.name}</h4>
+                      </div>
+                      <span className={`shrink-0 px-2 py-0.5 rounded-md font-black text-[10px] border ${catColorClass}`}>
+                        {categoryInfo?.name || item.category}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 text-center">
+                      <div className="bg-sky-50/60 border border-sky-100 rounded-lg py-1.5 px-1">
+                        <span className="text-[9px] text-sky-700 font-bold block">Bảo hiểm</span>
+                        <span className="font-mono font-black text-xs text-sky-800">{item.bh || '-'}</span>
+                      </div>
+                      <div className="bg-emerald-50/60 border border-emerald-100 rounded-lg py-1.5 px-1">
+                        <span className="text-[9px] text-emerald-700 font-bold block">Dịch vụ</span>
+                        <span className="font-mono font-black text-xs text-emerald-800">{item.nd || '-'}</span>
+                      </div>
+                      <div className="bg-slate-100 border border-slate-200 rounded-lg py-1.5 px-1">
+                        <span className="text-[9px] text-slate-600 font-bold block">Tổng ca</span>
+                        <span className="font-mono font-black text-xs text-slate-950">{item.total || '-'}</span>
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px]">
+                      <div className="flex items-center gap-2">
+                        <span className="text-orange-700 font-bold">TB: <span className="font-mono font-black">{avgPerDayStr}</span>/ngày</span>
+                        {!(prevTotal === 0 && item.total === 0) && (
+                          <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[9.5px] font-black font-mono ${changeColor}`}>
+                            {trendIcon}{changeText}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono font-black text-slate-900">{revenue.toLocaleString('vi-VN')} đ</span>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Mobile Grand Summary Card */}
+              {(() => {
+                const sumBh = searchedTableData.reduce((acc, curr) => acc + curr.bh, 0);
+                const sumNd = searchedTableData.reduce((acc, curr) => acc + curr.nd, 0);
+                const sumCurrentTotal = searchedTableData.reduce((acc, curr) => acc + curr.total, 0);
+                const sumPrevTotal = searchedTableData.reduce((acc, curr) => acc + (previousStats ? (previousStats.stats?.procedureMap[curr.id]?.count || 0) : 0), 0);
+                const sumRevenue = searchedTableData.reduce((acc, curr) => {
+                  const prices = ESTIMATE_PRICES[curr.category as keyof typeof ESTIMATE_PRICES] || { bh: 0, nd: 0 };
+                  return acc + (curr.bh * prices.bh) + (curr.nd * prices.nd);
+                }, 0);
+                let sumChange = '';
+                if (sumPrevTotal > 0) {
+                  const pct = ((sumCurrentTotal - sumPrevTotal) / sumPrevTotal) * 100;
+                  sumChange = pct > 0 ? `+${pct.toFixed(1)}%` : `${pct.toFixed(1)}%`;
+                } else if (sumCurrentTotal > 0) {
+                  sumChange = '+100%';
+                }
+                return (
+                  <div className="bg-slate-900 text-white rounded-xl p-3.5 space-y-2 shadow-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-slate-200">Tổng danh mục hiển thị</span>
+                      {sumChange && (
+                        <span className="text-[10px] font-mono font-black bg-indigo-500/25 border border-indigo-400/30 text-indigo-200 px-2 py-0.5 rounded-full">
+                          {sumChange}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-center">
+                      <div className="bg-slate-800 rounded-lg p-1.5">
+                        <span className="text-[9px] text-sky-300 block">BH</span>
+                        <span className="font-mono font-black text-xs">{sumBh.toLocaleString('vi-VN')}</span>
+                      </div>
+                      <div className="bg-slate-800 rounded-lg p-1.5">
+                        <span className="text-[9px] text-emerald-300 block">ND</span>
+                        <span className="font-mono font-black text-xs">{sumNd.toLocaleString('vi-VN')}</span>
+                      </div>
+                      <div className="bg-indigo-600 rounded-lg p-1.5">
+                        <span className="text-[9px] text-indigo-100 block">Tổng ca</span>
+                        <span className="font-mono font-black text-xs">{sumCurrentTotal.toLocaleString('vi-VN')}</span>
+                      </div>
+                    </div>
+                    <div className="text-right text-[11px] font-mono font-black text-amber-300 pt-1 border-t border-slate-800">
+                      Dự thu: {sumRevenue.toLocaleString('vi-VN')} VNĐ
+                    </div>
+                  </div>
+                );
+              })()}
+            </>
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto border-2 border-slate-300 rounded-xl bg-slate-50/10 shadow-sm">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-900 text-white text-[12px] font-black uppercase tracking-wider divide-x divide-slate-800">
@@ -2225,14 +2380,14 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
             </div>
           </div>
 
-          <div className="h-68 w-full mt-2">
+          <div className="h-56 sm:h-68 w-full mt-2">
             <ResponsiveContainer width="100%" height="100%">
               {dailyTimelineData.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-slate-400 text-xs">
                   Không tìm thấy dữ liệu phát sinh trong thời gian đã chọn
                 </div>
               ) : (
-                <ComposedChart data={dailyTimelineData} margin={{ top: 5, right: 0, left: -25, bottom: 0 }}>
+                <ComposedChart data={dailyTimelineData} margin={{ top: 5, right: 0, left: -18, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                   <XAxis dataKey="date" stroke="#94a3b8" fontSize={9} className="font-mono" tickLine={false} />
                   <YAxis yAxisId="left" stroke="#94a3b8" fontSize={9} className="font-mono" tickLine={false} />
@@ -2326,15 +2481,15 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
             </p>
           </div>
 
-          <div className="h-68 w-full mt-2">
+          <div className="h-56 sm:h-68 w-full mt-2">
             {!previousStats ? (
-              <div className="flex flex-col items-center justify-center h-full text-slate-400 text-xs border border-dashed border-slate-200 rounded-lg p-6 bg-slate-50/50">
+              <div className="flex flex-col items-center justify-center h-full text-slate-400 text-xs border border-dashed border-slate-200 rounded-lg p-6 bg-slate-50/50 text-center">
                 <Info className="w-6 h-6 text-slate-300 mb-2 animate-pulse" />
                 Vui lòng chọn khoảng thời gian rộng hơn để so sánh dữ liệu với chu kỳ trước.
               </div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={departmentGrowthData} margin={{ top: 20, right: 10, left: -25, bottom: 5 }}>
+                <BarChart data={departmentGrowthData} margin={{ top: 20, right: 10, left: -18, bottom: 5 }}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                   <XAxis dataKey="name" stroke="#64748b" fontSize={11} tickLine={false} />
                   <YAxis 
@@ -2448,10 +2603,10 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
 
           <div className="h-56 w-full mt-2">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart layout="vertical" data={specialtyChartData} margin={{ top: 5, right: 10, left: 10, bottom: 5 }}>
+              <BarChart layout="vertical" data={specialtyChartData} margin={{ top: 5, right: 10, left: 0, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#f1f5f9" />
                 <XAxis type="number" stroke="#94a3b8" fontSize={9} tickLine={false} />
-                <YAxis type="category" dataKey="name" stroke="#64748b" fontSize={11} width={85} tickLine={false} />
+                <YAxis type="category" dataKey="name" stroke="#64748b" fontSize={10} width={75} tickLine={false} />
                 <Tooltip contentStyle={{ fontSize: '11px', borderRadius: '4px' }} />
                 <Legend iconSize={8} wrapperStyle={{ fontSize: '10px' }} />
                 <Bar name="Bảo hiểm (BH)" dataKey="Bảo hiểm (BH)" fill="#4f46e5" stackId="a" radius={[0, 0, 0, 0]} barSize={14} />
@@ -2491,9 +2646,9 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
 
                 return (
                   <div key={proc.name} className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="font-extrabold text-slate-700 truncate max-w-[200px] flex items-center gap-1">
-                        <span className="w-4 h-4 bg-slate-900 text-white rounded-full text-[9px] font-black flex items-center justify-center leading-none">
+                    <div className="flex items-center justify-between text-[11px] gap-2">
+                      <span className="font-extrabold text-slate-700 truncate max-w-[180px] sm:max-w-[200px] flex items-center gap-1">
+                        <span className="w-4 h-4 shrink-0 bg-slate-900 text-white rounded-full text-[9px] font-black flex items-center justify-center leading-none">
                           {index + 1}
                         </span>
                         {proc.name}
@@ -2628,7 +2783,7 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
       </div>
 
       {/* 7. SECURE AI PREDICTIVE DEMAND FORECASTING ENGINE */}
-      <div id="ai-predictive-forecaster" className="bg-white border border-slate-200 rounded-xl p-5 shadow-3xs space-y-5">
+      <div id="ai-predictive-forecaster" className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-5 shadow-3xs space-y-4 sm:space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-150 pb-4">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-lg text-xs font-black uppercase tracking-wider border border-indigo-150">
@@ -2646,7 +2801,7 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
           <button
             onClick={handleTriggerForecast}
             disabled={forecastLoading}
-            className={`cursor-pointer inline-flex items-center gap-2 px-5 py-2.5 text-xs font-black rounded-lg transition-all shadow-3xs hover:shadow-2xs border ${
+            className={`cursor-pointer w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] text-xs font-black rounded-lg transition-all shadow-3xs hover:shadow-2xs border ${
               forecastLoading
                 ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                 : 'bg-indigo-600 hover:bg-indigo-700 border-indigo-700 text-white active:scale-98'
@@ -2782,7 +2937,7 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
                 </div>
 
                 {/* Grid layout showing micro statistics breakdown */}
-                <div className="grid grid-cols-3 gap-2 text-center pt-2 border-t border-slate-150">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-center pt-2 border-t border-slate-150">
                   {forecastData.predictions.map((p) => {
                     const parts = p.date.split('-');
                     const shortDate = parts.length === 3 ? `${parts[2]}/${parts[1]}` : p.date;

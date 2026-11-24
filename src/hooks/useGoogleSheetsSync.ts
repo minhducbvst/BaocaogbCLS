@@ -52,7 +52,9 @@ export function useGoogleSheetsSync(
   }, [systemSettings, googleAccessToken, googleSpreadsheetUrl]);
 
   const hasAutoRefresh = !!(systemSettings?.googleRefreshToken && systemSettings?.googleClientId && systemSettings?.googleClientSecret);
-  const isGoogleConnected = !!googleAccessToken || hasAutoRefresh;
+  const hasApiKey = !!systemSettings?.googleApiKey?.trim();
+  const hasAppsScriptWebhook = !!systemSettings?.googleAppsScriptUrl?.trim();
+  const isGoogleConnected = !!googleAccessToken || hasAutoRefresh || hasApiKey || hasAppsScriptWebhook;
 
   const handleOAuthConnect = (clientId?: any) => {
     const passedClientId = typeof clientId === 'string' ? clientId : '';
@@ -79,12 +81,15 @@ export function useGoogleSheetsSync(
     setGoogleAccessToken(freshToken);
     setGoogleSpreadsheetUrl(freshUrl);
 
-    if (!freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl) {
-      setSheetsSyncMessage({ type: 'error', text: 'Vui lòng thiết lập đường dẫn liên kết Google Sheets trong mục Quản trị hệ thống > Đồng bộ Google Sheets.' });
+    if (!freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl && !hasAppsScriptWebhook) {
+      setSheetsSyncMessage({ type: 'error', text: 'Vui lòng thiết lập đường dẫn liên kết Google Sheets hoặc Google Apps Script Webhook trong mục Quản trị hệ thống > Đồng bộ Google Sheets.' });
       return;
     }
-    if (!freshToken.trim() && !hasAutoRefresh && !systemSettings?.googleAccessToken) {
-      setSheetsSyncMessage({ type: 'error', text: 'Vui lòng kết nối tài khoản Google hoặc nhập Access Token trong mục Quản trị hệ thống > Đồng bộ Google Sheets trước.' });
+    if (!freshToken.trim() && !hasAutoRefresh && !systemSettings?.googleAccessToken && !hasAppsScriptWebhook) {
+      setSheetsSyncMessage({
+        type: 'error',
+        text: 'Để đẩy dữ liệu lên Google Sheets mà không cần đăng nhập Google, vui lòng dán Google Apps Script Webhook URL trong mục Quản trị hệ thống > Đồng bộ Google Sheets (hoặc bấm Kết nối Google Account).'
+      });
       return;
     }
 
@@ -116,6 +121,7 @@ export function useGoogleSheetsSync(
           year,
           accessToken: freshToken,
           spreadsheetUrl: freshUrl,
+          appsScriptUrl: systemSettings?.googleAppsScriptUrl || '',
           syncAllMonth: timeRange === 'month',
           syncType: timeRange,
           overwrite,
@@ -220,12 +226,15 @@ export function useGoogleSheetsSync(
     setGoogleAccessToken(freshToken);
     setGoogleSpreadsheetUrl(freshUrl);
 
-    if (!freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl) {
+    if (!freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl && !hasAppsScriptWebhook) {
       setSheetsSyncMessage({ type: 'error', text: 'Vui lòng thiết lập đường dẫn liên kết Google Sheets trong mục Quản trị hệ thống > Đồng bộ Google Sheets.' });
       return;
     }
-    if (!freshToken.trim() && !hasAutoRefresh && !systemSettings?.googleAccessToken) {
-      setSheetsSyncMessage({ type: 'error', text: 'Vui lòng kết nối tài khoản Google hoặc nhập Access Token trong mục Quản trị hệ thống > Đồng bộ Google Sheets trước.' });
+    if (!freshToken.trim() && !hasAutoRefresh && !systemSettings?.googleAccessToken && !hasApiKey && !hasAppsScriptWebhook) {
+      setSheetsSyncMessage({
+        type: 'error',
+        text: 'Vui lòng nhập Google API Key (cho bảng tính công khai), Google Apps Script Webhook, hoặc kết nối tài khoản Google trong mục Quản trị hệ thống > Đồng bộ Google Sheets.'
+      });
       return;
     }
 
@@ -254,6 +263,8 @@ export function useGoogleSheetsSync(
           year,
           accessToken: freshToken,
           spreadsheetUrl: freshUrl,
+          apiKey: systemSettings?.googleApiKey || '',
+          appsScriptUrl: systemSettings?.googleAppsScriptUrl || '',
           pullAllMonth: timeRange === 'month',
           syncType: timeRange,
           overwrite,
@@ -321,6 +332,8 @@ export function useGoogleSheetsSync(
     setConfirmSheetPull,
     isGoogleConnected,
     hasAutoRefresh,
+    hasApiKey,
+    hasAppsScriptWebhook,
     handleOAuthConnect,
     handleSyncToSheets,
     proceedSyncToSheets,

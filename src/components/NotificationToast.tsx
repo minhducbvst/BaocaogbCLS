@@ -98,7 +98,7 @@ export default function NotificationToast({
 
   return (
     <div 
-      className={`fixed top-18 right-4 z-50 w-full max-w-sm sm:max-w-md bg-white border border-slate-200 rounded-xl shadow-2xl p-4 flex gap-3 transform transition-all duration-300 ease-out font-sans ${
+      className={`fixed top-14 sm:top-18 left-3 right-3 sm:left-auto sm:right-4 z-[60] w-auto sm:w-full sm:max-w-md bg-white border border-slate-200 rounded-xl shadow-2xl p-3.5 sm:p-4 flex gap-3 transform transition-all duration-300 ease-out font-sans ${
         visible ? 'translate-x-0 opacity-100 scale-100' : 'translate-x-12 opacity-0 scale-95 pointer-events-none'
       }`}
       style={{ boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)' }}
@@ -109,12 +109,12 @@ export default function NotificationToast({
       </div>
 
       {/* Body content */}
-      <div className="flex-1 space-y-1">
-        <div className="flex items-center justify-between">
-          <span className="text-[10px] font-extrabold uppercase tracking-widest text-indigo-650 font-mono">
+      <div className="flex-1 min-w-0 space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-extrabold uppercase tracking-widest text-indigo-650 font-mono truncate">
             {title}
           </span>
-          <span className="text-[9px] text-slate-400 font-mono">Vừa xong</span>
+          <span className="text-[9px] text-slate-400 font-mono shrink-0">Vừa xong</span>
         </div>
         <p className="text-[11px] font-bold text-slate-900 leading-tight">
           {notification.title}
@@ -124,10 +124,10 @@ export default function NotificationToast({
         </p>
         
         {/* Actions bar */}
-        <div className="pt-2 flex items-center gap-2">
+        <div className="pt-2 flex flex-wrap items-center gap-2">
           <button
             onClick={handleActionClick}
-            className="inline-flex items-center gap-1 text-[9px] bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 text-indigo-700 font-bold px-2 py-1 rounded cursor-pointer transition shadow-xs"
+            className="inline-flex items-center gap-1 text-[10px] bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 text-indigo-700 font-bold px-2.5 py-1.5 min-h-[34px] rounded-md cursor-pointer transition shadow-xs"
           >
             <Check className="w-3 h-3 text-indigo-600" /> Đã rõ & Đánh dấu đọc
           </button>
@@ -137,7 +137,7 @@ export default function NotificationToast({
               setVisible(false);
               setTimeout(onClose, 300);
             }}
-            className="inline-flex items-center text-[9px] bg-slate-50 hover:bg-slate-100 text-slate-500 font-bold px-2 py-1 rounded cursor-pointer transition border border-slate-200/50"
+            className="inline-flex items-center text-[10px] bg-slate-50 hover:bg-slate-100 text-slate-500 font-bold px-2.5 py-1.5 min-h-[34px] rounded-md cursor-pointer transition border border-slate-200/50"
           >
             Bỏ qua
           </button>

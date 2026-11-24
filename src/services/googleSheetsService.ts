@@ -6,6 +6,49 @@ export interface GoogleSettings {
   googleTokenRefreshedAt?: number;
   googleSpreadsheetUrl?: string;
   googleApiKey?: string;
+  googleAppsScriptUrl?: string;
+}
+
+function formatFetchError(err: any): string {
+  const baseMsg = err?.message || String(err);
+  const causeMsg = err?.cause?.message || err?.cause?.code || "";
+  if (causeMsg && !baseMsg.includes(String(causeMsg))) {
+    return `${baseMsg} (${causeMsg})`;
+  }
+  return baseMsg;
+}
+
+export async function fetchWithRetry(
+  url: string,
+  options: RequestInit = {},
+  maxRetries = 3,
+  timeoutMs = 15000
+): Promise<Response> {
+  let lastError: any = null;
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      const requestOptions: RequestInit = { ...options };
+      if (!requestOptions.signal && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+        requestOptions.signal = AbortSignal.timeout(timeoutMs);
+      }
+      return await fetch(url, requestOptions);
+    } catch (err: any) {
+      lastError = err;
+      const detail = formatFetchError(err);
+      if (attempt < maxRetries) {
+        const delayMs = 800 * attempt;
+        console.warn(`[fetchWithRetry] Attempt ${attempt}/${maxRetries} failed (${detail}). Retrying in ${delayMs}ms...`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      } else {
+        const enriched = new Error(detail);
+        (enriched as any).cause = err;
+        throw enriched;
+      }
+    }
+  }
+
+  throw lastError;
 }
 
 export async function getFreshAccessToken(
@@ -21,7 +64,7 @@ export async function getFreshAccessToken(
     grant_type: "refresh_token"
   });
 
-  const response = await fetch(url, {
+  const response = await fetchWithRetry(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded"
@@ -88,7 +131,7 @@ export async function googleFetch(
   }
   
   const currentOptions = { ...options, headers: headersObj };
-  let response = await fetch(url, currentOptions);
+  let response = await fetchWithRetry(url, currentOptions);
   
   const envClientId = typeof process !== "undefined" && process.env ? process.env.GOOGLE_CLIENT_ID : undefined;
   const envClientSecret = typeof process !== "undefined" && process.env ? process.env.GOOGLE_CLIENT_SECRET : undefined;
@@ -134,7 +177,7 @@ export async function googleFetch(
             retryHeadersObj["Origin"] = "https://baocaogbcls.onrender.com";
           }
         }
-        response = await fetch(url, { ...options, headers: retryHeadersObj });
+        response = await fetchWithRetry(url, { ...options, headers: retryHeadersObj });
       }
     } catch (refreshErr: any) {
       console.error("[googleFetch] Failed to auto-refresh token during retry:", refreshErr?.message || refreshErr);
@@ -144,7 +187,7 @@ export async function googleFetch(
   // RETRY WITH API KEY IF STILL 401 AND API KEY IS AVAILABLE
   if (response.status === 401 && settings.googleApiKey) {
     try {
-      console.log("[googleFetch] Got 401 Unauthorized and cannot refresh/refresh failed. Retrying with Google API Key...");
+      console.log("[googleFetch] Attempting fallback with Google API Key...");
       let apiKeyUrl = url;
       if (apiKeyUrl.includes("?")) {
         if (!apiKeyUrl.includes("key=")) {
@@ -168,7 +211,19 @@ export async function googleFetch(
           apiKeyHeadersObj["Origin"] = "https://baocaogbcls.onrender.com";
         }
       }
-      response = await fetch(apiKeyUrl, { ...options, headers: apiKeyHeadersObj });
+      const apiKeyResponse = await fetchWithRetry(apiKeyUrl, { ...options, headers: apiKeyHeadersObj });
+      if (apiKeyResponse.ok) {
+        response = apiKeyResponse;
+        // Since fallback with Google API Key succeeded, clear stale access token
+        if (settings.googleAccessToken) {
+          settings.googleAccessToken = "";
+          if (saveSettingsCallback) {
+            await saveSettingsCallback({ googleAccessToken: "" });
+          }
+        }
+      } else {
+        response = apiKeyResponse;
+      }
     } catch (apiKeyErr: any) {
       console.error("[googleFetch] Failed to retry with Google API Key:", apiKeyErr?.message || apiKeyErr);
     }

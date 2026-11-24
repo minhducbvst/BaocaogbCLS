@@ -160,7 +160,7 @@ export default function NotificationSettings({
           onClick={onClose}
         />
 
-        <div className="pointer-events-none fixed inset-y-0 right-0 flex max-w-full pl-10">
+        <div className="pointer-events-none fixed inset-y-0 right-0 flex max-w-full pl-4 sm:pl-10">
           <div className="pointer-events-auto w-screen max-w-md transform transition-all duration-300 ease-in-out">
             <div className="flex h-full flex-col overflow-y-scroll bg-white shadow-2xl border-l border-slate-200">
               
@@ -212,7 +212,7 @@ export default function NotificationSettings({
                         type="checkbox"
                         checked={prefs.meetingReminders}
                         onChange={() => handleToggle('meetingReminders')}
-                        className="w-3.5 h-3.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer self-center"
+                        className="w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer self-center shrink-0 ml-2"
                       />
                     </div>
 
@@ -232,7 +232,7 @@ export default function NotificationSettings({
                         type="checkbox"
                         checked={prefs.newTasks}
                         onChange={() => handleToggle('newTasks')}
-                        className="w-3.5 h-3.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer self-center"
+                        className="w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer self-center shrink-0 ml-2"
                       />
                     </div>
 
@@ -252,7 +252,7 @@ export default function NotificationSettings({
                         type="checkbox"
                         checked={prefs.managementUpdates}
                         onChange={() => handleToggle('managementUpdates')}
-                        className="w-3.5 h-3.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer self-center"
+                        className="w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer self-center shrink-0 ml-2"
                       />
                     </div>
 
@@ -272,7 +272,7 @@ export default function NotificationSettings({
                         type="checkbox"
                         checked={prefs.reportApprovals}
                         onChange={() => handleToggle('reportApprovals')}
-                        className="w-3.5 h-3.5 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer self-center"
+                        className="w-4 h-4 text-indigo-600 border-slate-300 rounded focus:ring-indigo-500 cursor-pointer self-center shrink-0 ml-2"
                       />
                     </div>
 
@@ -374,7 +374,7 @@ export default function NotificationSettings({
                       type="button"
                       disabled={isSimulating}
                       onClick={() => onSimulate('meeting')}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 disabled:bg-slate-700 text-white font-bold text-[10px] rounded transition shadow-xs cursor-pointer truncate"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 disabled:bg-slate-700 text-white font-bold text-xs rounded-lg transition shadow-xs cursor-pointer truncate"
                     >
                       <Calendar className="w-3.5 h-3.5" /> Gửi thử: Nhắc nhở họp khoa
                     </button>
@@ -383,7 +383,7 @@ export default function NotificationSettings({
                       type="button"
                       disabled={isSimulating}
                       onClick={() => onSimulate('task')}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-500 active:bg-amber-700 disabled:bg-slate-700 text-white font-bold text-[10px] rounded transition shadow-xs cursor-pointer truncate"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] bg-amber-600 hover:bg-amber-500 active:bg-amber-700 disabled:bg-slate-700 text-white font-bold text-xs rounded-lg transition shadow-xs cursor-pointer truncate"
                     >
                       <ClipboardList className="w-3.5 h-3.5" /> Gửi thử: Phân công nhiệm vụ
                     </button>
@@ -392,7 +392,7 @@ export default function NotificationSettings({
                       type="button"
                       disabled={isSimulating}
                       onClick={() => onSimulate('update')}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:bg-slate-700 text-white font-bold text-[10px] rounded transition shadow-xs cursor-pointer truncate"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[42px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:bg-slate-700 text-white font-bold text-xs rounded-lg transition shadow-xs cursor-pointer truncate"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" /> Gửi thử: Cập nhật chỉ đạo
                     </button>

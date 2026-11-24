@@ -91,4 +91,76 @@
   animation: modal-scale-in 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Mobile responsiveness & safe-area utilities */
+html, body {
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Top Image Banner - GPU-composited motion effects (transform & opacity only) */
+@keyframes banner-ken-burns {
+  0% {
+    transform: scale(1.02) translate3d(0%, 0%, 0);
+  }
+  50% {
+    transform: scale(1.08) translate3d(-1.4%, -0.7%, 0);
+  }
+  100% {
+    transform: scale(1.04) translate3d(0.7%, -0.4%, 0);
+  }
+}
+
+@keyframes banner-sheen-sweep {
+  0% {
+    transform: translate3d(-130%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.14;
+  }
+  32% {
+    transform: translate3d(260%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.animate-banner-ken-burns {
+  animation: banner-ken-burns 26s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.animate-banner-sheen {
+  animation: banner-sheen-sweep 10s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-banner-ken-burns,
+  .animate-banner-sheen {
+    animation: none !important;
+    transform: none !important;
+  }
+}
 

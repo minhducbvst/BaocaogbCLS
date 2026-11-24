@@ -20,6 +20,8 @@ interface GoogleSheetsSyncModalProps {
   googleAccessToken: string;
   isGoogleConnected: boolean;
   hasAutoRefresh: boolean;
+  hasApiKey?: boolean;
+  hasAppsScriptWebhook?: boolean;
   isSyncingSheets: boolean;
   isPullingSheets: boolean;
   sheetsSyncMessage: SyncMessage | null;
@@ -43,6 +45,8 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
   googleAccessToken,
   isGoogleConnected,
   hasAutoRefresh,
+  hasApiKey = false,
+  hasAppsScriptWebhook = false,
   isSyncingSheets,
   isPullingSheets,
   sheetsSyncMessage,
@@ -66,11 +70,11 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
       onClick={() => {
         if (!isSyncingSheets && !isPullingSheets) onClose();
       }}
-      className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-[9999] animate-fade-in text-slate-800 dark:text-slate-100"
+      className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 z-[9999] animate-fade-in text-slate-800 dark:text-slate-100"
     >
       <div 
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-205 dark:border-slate-800 w-full max-w-3xl max-h-[90vh] overflow-y-auto flex flex-col animate-scale-up p-5"
+        className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-205 dark:border-slate-800 w-full max-w-3xl max-h-[90vh] overflow-y-auto flex flex-col animate-scale-up p-3.5 sm:p-5"
       >
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3 mb-4 shrink-0">
@@ -83,7 +87,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                 Đồng bộ Google Sheets 📊
                 {isGoogleConnected ? (
                   <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 bg-emerald-50 dark:bg-emerald-950 dark:text-emerald-400 px-2 py-0.5 rounded-full font-black font-sans">
-                    ● Đã kết nối {(!googleAccessToken && hasAutoRefresh) && "(Tự động)"}
+                    ● Đã kết nối {hasAppsScriptWebhook ? "(Webhook không cần đăng nhập)" : (!googleAccessToken && hasAutoRefresh) ? "(Tự động)" : (!googleAccessToken && hasApiKey) ? "(API Key công khai)" : ""}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-[10px] text-amber-600 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-400 px-2 py-0.5 rounded-full font-bold">
@@ -120,7 +124,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                   Tích hợp Google Sheets nâng cao 📊
                   {isGoogleConnected ? (
                     <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 bg-emerald-50 dark:bg-emerald-950 dark:text-emerald-400 px-2 py-0.5 rounded-full font-black font-sans">
-                      ● Đã kết nối {(!googleAccessToken && hasAutoRefresh) && "(Tự động)"}
+                      ● Đã kết nối {hasAppsScriptWebhook ? "(Webhook)" : (!googleAccessToken && hasAutoRefresh) ? "(Tự động)" : (!googleAccessToken && hasApiKey) ? "(API Key)" : ""}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-[10px] text-amber-600 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-400 px-2 py-0.5 rounded-full font-bold">
@@ -138,10 +142,21 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
           {!isGoogleConnected && (
             <div className="p-3 bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900 rounded-lg space-y-1.5 text-left">
               <span className="text-[11px] font-black text-amber-800 dark:text-amber-400 block flex items-center gap-1.5 font-sans">
-                ⚠️ CHƯA KẾT NỐI TÀI KHOẢN GOOGLE:
+                ⚠️ CHƯA CẤU HÌNH KẾT NỐI GOOGLE SHEETS:
               </span>
               <p className="text-[10.5px] text-slate-650 dark:text-slate-400 font-semibold leading-relaxed">
-                Bạn chưa thực hiện liên kết Google Account để đồng bộ. Vui lòng chuyển sang mục <strong className="text-amber-800 dark:text-amber-300">Quản trị hệ thống &gt; Đồng bộ Google Sheets</strong> để thiết lập và kết nối tài khoản trước khi thực hiện đồng bộ.
+                Bạn có thể vào mục <strong className="text-amber-800 dark:text-amber-300">Quản trị hệ thống &gt; Đồng bộ Google Sheets</strong> để cấu hình <strong>Google Apps Script Webhook</strong> (đồng bộ 2 chiều không cần đăng nhập Google), nhập <strong>Google API Key</strong> (tải xuống từ Sheet công khai), hoặc bấm nút <strong>Kết nối Google Account</strong> bên dưới.
+              </p>
+            </div>
+          )}
+
+          {isGoogleConnected && !googleAccessToken && !hasAutoRefresh && hasApiKey && !hasAppsScriptWebhook && syncDirection === 'push' && (
+            <div className="p-3 bg-sky-50 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-900 rounded-lg space-y-1 text-left">
+              <span className="text-[11px] font-black text-sky-800 dark:text-sky-300 block">
+                ℹ️ API Key chỉ hỗ trợ Tải dữ liệu xuống (Đọc):
+              </span>
+              <p className="text-[10.5px] text-slate-650 dark:text-slate-400 font-semibold leading-relaxed">
+                Để <strong>Đẩy dữ liệu lên Google Sheets</strong> mà không cần đăng nhập Google, hãy dán <strong>Google Apps Script Webhook URL</strong> trong mục <strong>Quản trị hệ thống &gt; Đồng bộ Google Sheets</strong> (hoặc bấm <strong>Kết nối Google Account</strong> bên dưới).
               </p>
             </div>
           )}
@@ -232,7 +247,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                   <label className="text-[10px] uppercase tracking-wider font-extrabold text-slate-400 dark:text-slate-500">Chi tiết thời gian lựa chọn</label>
                   
                   {syncTimeRange === 'day' && (
-                    <div className="flex items-center justify-between px-3.5 py-2 rounded-lg border border-indigo-500/30 bg-indigo-50/15 dark:bg-indigo-950/10 text-indigo-700 dark:text-indigo-400 font-bold text-xs min-h-[42px]">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-indigo-500/30 bg-indigo-50/15 dark:bg-indigo-950/10 text-indigo-700 dark:text-indigo-400 font-bold text-xs min-h-[42px]">
                       <span className="text-slate-600 dark:text-slate-400">Chọn ngày:</span>
                       <input 
                         type="date"
@@ -242,14 +257,14 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                             setSyncSelectedDate(e.target.value);
                           }
                         }}
-                        className="px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 font-bold text-xs outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
+                        className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 font-bold text-xs outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
                       />
                     </div>
                   )}
 
                   {syncTimeRange === 'week' && (
-                    <div className="flex flex-col gap-2 px-3.5 py-2 rounded-lg border border-indigo-500/30 bg-indigo-50/15 dark:bg-indigo-950/10 text-indigo-700 dark:text-indigo-400 font-bold text-xs">
-                      <div className="flex items-center justify-between">
+                    <div className="flex flex-col gap-2 px-3.5 py-2.5 rounded-lg border border-indigo-500/30 bg-indigo-50/15 dark:bg-indigo-950/10 text-indigo-700 dark:text-indigo-400 font-bold text-xs">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <span className="text-slate-600 dark:text-slate-400">Chọn ngày thuộc tuần đó:</span>
                         <input 
                           type="date"
@@ -259,7 +274,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                               setSyncSelectedDate(e.target.value);
                             }
                           }}
-                          className="px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 font-bold text-xs outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
+                          className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 font-bold text-xs outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
                         />
                       </div>
                       <div className="flex items-center justify-between pt-1 border-t border-indigo-550/10 text-[10px] text-indigo-600/90 dark:text-indigo-400/90">
@@ -288,7 +303,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                   )}
 
                   {syncTimeRange === 'month' && (
-                    <div className="flex items-center justify-between px-3.5 py-2 rounded-lg border border-indigo-500/30 bg-indigo-50/15 dark:bg-indigo-950/10 text-indigo-700 dark:text-indigo-400 font-bold text-xs min-h-[42px]">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-indigo-500/30 bg-indigo-50/15 dark:bg-indigo-950/10 text-indigo-700 dark:text-indigo-400 font-bold text-xs min-h-[42px]">
                       <span className="text-slate-600 dark:text-slate-400">Chọn tháng:</span>
                       <input 
                         type="month"
@@ -300,13 +315,13 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                             setSyncSelectedDate(`${yr}-${mn}-${String(oldDay).padStart(2, '0')}`);
                           }
                         }}
-                        className="px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 font-bold text-xs outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
+                        className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 font-bold text-xs outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
                       />
                     </div>
                   )}
 
                   {syncTimeRange === 'year' && (
-                    <div className="flex items-center justify-between px-3.5 py-2 rounded-lg border border-indigo-500/30 bg-indigo-50/15 dark:bg-indigo-950/10 text-indigo-700 dark:text-indigo-400 font-bold text-xs min-h-[42px]">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-indigo-500/30 bg-indigo-50/15 dark:bg-indigo-950/10 text-indigo-700 dark:text-indigo-400 font-bold text-xs min-h-[42px]">
                       <span className="text-slate-600 dark:text-slate-400">Chọn năm:</span>
                       <select
                         value={new Date(syncSelectedDate).getFullYear()}
@@ -317,7 +332,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                           const currentD = String(d.getDate()).padStart(2, '0');
                           setSyncSelectedDate(`${yr}-${currentM}-${currentD}`);
                         }}
-                        className="px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 font-bold text-xs outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
+                        className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 font-bold text-xs outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
                       >
                         {[2024, 2025, 2026, 2027, 2028, 2029, 2030].map(yr => (
                           <option key={yr} value={yr} className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">{yr}</option>
@@ -382,7 +397,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
               <button
                 type="button"
                 onClick={handleOAuthConnect}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-850 text-slate-800 dark:text-slate-100 font-extrabold text-xs shadow-3xs transition duration-150 cursor-pointer select-none border border-slate-200 dark:border-slate-800 h-10"
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-850 text-slate-800 dark:text-slate-100 font-extrabold text-xs shadow-3xs transition duration-150 cursor-pointer select-none border border-slate-200 dark:border-slate-800 min-h-[44px]"
               >
                 <div className="w-3.5 h-3.5 bg-white rounded-full flex items-center justify-center p-0.5 shrink-0 border border-slate-200/50 dark:border-transparent">
                   <svg viewBox="0 0 48 48" className="w-full h-full">
@@ -405,7 +420,7 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                     handlePullFromSheets(syncTimeRange, syncOverwrite);
                   }
                 }}
-                className={`w-full px-4 py-2.5 rounded-lg text-xs font-extrabold shadow-3xs cursor-pointer select-none transition flex items-center justify-center gap-2 hover:brightness-105 disabled:opacity-50 text-white h-10 ${
+                className={`w-full px-4 py-2.5 rounded-lg text-xs font-extrabold shadow-3xs cursor-pointer select-none transition flex items-center justify-center gap-2 hover:brightness-105 disabled:opacity-50 text-white min-h-[44px] ${
                   syncDirection === 'push'
                     ? 'bg-indigo-600 dark:bg-indigo-700 hover:bg-indigo-700'
                     : 'bg-emerald-600 dark:bg-emerald-700 hover:bg-emerald-700'
@@ -511,16 +526,16 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                           sheetsSyncMessage.details.dayDetails
                             .filter((item: any) => item.status !== 'trong')
                             .map((item: any, index: number) => (
-                              <div key={item.id || index} className="p-2 flex items-start justify-between gap-2 bg-white dark:bg-slate-950">
-                                <div className="space-y-0.5">
+                              <div key={item.id || index} className="p-2.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2 bg-white dark:bg-slate-950">
+                                <div className="space-y-0.5 min-w-0">
                                   <span className="font-bold text-slate-800 dark:text-slate-300 block text-[11px]">{item.name}</span>
-                                  <div className="flex gap-2 text-[10px] text-slate-500 font-mono">
+                                  <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-slate-500 font-mono">
                                     <span>Clinis App: (BH: {item.appBh}, ND: {item.appNd})</span>
-                                    <span>•</span>
+                                    <span className="hidden sm:inline">•</span>
                                     <span>Google Sheet cũ: (BH: {item.sheetBh}, ND: {item.sheetNd})</span>
                                   </div>
                                 </div>
-                                <div className="flex flex-col items-end gap-1 shrink-0">
+                                <div className="flex flex-row sm:flex-col items-center sm:items-end justify-between sm:justify-start gap-1.5 shrink-0">
                                   {item.status === 'dong_bo_moi' && (
                                     <span className="px-1.5 py-0.5 rounded text-[9.5px] bg-emerald-100 dark:bg-emerald-950/50 text-emerald-850 dark:text-emerald-400 font-black font-sans uppercase">
                                       🟢 ĐỒNG BỘ MỚI

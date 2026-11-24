@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import { User, PrintSettings } from '../types';
 import { CATEGORIES, DEFAULT_PRINT_SETTINGS } from '../data';
+import { normalizeHexColor } from '../utils/color';
+import { BANNER_IMAGE_PRESETS } from '../utils/bannerAssets';
 import { 
   Users, 
   Building2, 
@@ -34,7 +36,8 @@ import {
   Info,
   Send,
   ChevronUp,
-  ChevronDown
+  ChevronDown,
+  Copy
 } from 'lucide-react';
 
 const formatBirthDateToDDMMYYYY = (val: any): string | undefined => {
@@ -283,6 +286,7 @@ export default function PersonnelManager({
           logoUrl: prev.logoUrl !== undefined ? prev.logoUrl : systemSettings.logoUrl,
           bannerPreset: prev.bannerPreset !== undefined ? prev.bannerPreset : systemSettings.bannerPreset,
           bannerUrl: prev.bannerUrl !== undefined ? prev.bannerUrl : systemSettings.bannerUrl,
+          bannerEffect: prev.bannerEffect !== undefined ? prev.bannerEffect : systemSettings.bannerEffect,
           bgStyle: prev.bgStyle !== undefined ? prev.bgStyle : systemSettings.bgStyle,
         };
       });
@@ -590,6 +594,102 @@ export default function PersonnelManager({
   const [googleAccessToken, setGoogleAccessToken] = useState(() => localStorage.getItem('google_access_token') || '');
   const [googleSpreadsheetUrl, setGoogleSpreadsheetUrl] = useState(() => localStorage.getItem('google_spreadsheet_url') || 'https://docs.google.com/spreadsheets/d/1n7yQQmninnDTVNtIZqCzUEiAI1jRHSj4VTr7pVs3KMM/edit?usp=sharing');
   const [googleClientId, setGoogleClientId] = useState(() => localStorage.getItem('google_client_id') || '1067215171120-g7a7fge4vbe050m3oabm896v1k6g6m2f.apps.googleusercontent.com');
+  const [showAppsScriptCode, setShowAppsScriptCode] = useState(false);
+  const [copiedAppsScript, setCopiedAppsScript] = useState(false);
+
+  const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
+  try {
+    var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var ss = payload.spreadsheetId
+      ? SpreadsheetApp.openById(payload.spreadsheetId)
+      : SpreadsheetApp.getActiveSpreadsheet();
+    var action = payload.action || 'ping';
+
+    if (action === 'get_sheets_and_values') {
+      var sheets = ss.getSheets().map(function (s) {
+        return {
+          title: s.getName(),
+          sheetId: s.getSheetId(),
+          columnCount: s.getMaxColumns(),
+          rowCount: s.getMaxRows()
+        };
+      });
+      var valuesByRange = {};
+      var ranges = payload.ranges || [];
+      for (var i = 0; i < ranges.length; i++) {
+        var r = ranges[i];
+        try {
+          valuesByRange[r] = ss.getRange(r).getValues();
+        } catch (errRange) {
+          valuesByRange[r] = [];
+        }
+      }
+      return jsonResponse({ ok: true, sheets: sheets, valuesByRange: valuesByRange });
+    }
+
+    if (action === 'ensure_sheets') {
+      var reqSheets = payload.sheetNames || [];
+      var resultSheets = [];
+      for (var j = 0; j < reqSheets.length; j++) {
+        var name = reqSheets[j];
+        var sh = ss.getSheetByName(name);
+        if (!sh) {
+          sh = ss.insertSheet(name);
+        }
+        if (sh.getMaxRows() < 100) {
+          sh.insertRowsAfter(sh.getMaxRows(), 100 - sh.getMaxRows());
+        }
+        if (sh.getMaxColumns() < 70) {
+          sh.insertColumnsAfter(sh.getMaxColumns(), 70 - sh.getMaxColumns());
+        }
+        resultSheets.push({
+          title: sh.getName(),
+          sheetId: sh.getSheetId(),
+          columnCount: sh.getMaxColumns(),
+          rowCount: sh.getMaxRows()
+        });
+      }
+      return jsonResponse({ ok: true, sheets: resultSheets });
+    }
+
+    if (action === 'batch_write') {
+      var updates = payload.updates || [];
+      for (var k = 0; k < updates.length; k++) {
+        var u = updates[k];
+        var sheet = ss.getSheetByName(u.sheetName);
+        if (!sheet) {
+          sheet = ss.insertSheet(u.sheetName);
+        }
+        var numRows = u.values.length;
+        var numCols = (u.values[0] && u.values[0].length) || 2;
+        var neededRows = u.startRow + numRows - 1;
+        var neededCols = u.startCol + numCols - 1;
+        if (sheet.getMaxRows() < neededRows) {
+          sheet.insertRowsAfter(sheet.getMaxRows(), neededRows - sheet.getMaxRows());
+        }
+        if (sheet.getMaxColumns() < neededCols) {
+          sheet.insertColumnsAfter(sheet.getMaxColumns(), neededCols - sheet.getMaxColumns());
+        }
+        sheet.getRange(u.startRow, u.startCol, numRows, numCols).setValues(u.values);
+      }
+      return jsonResponse({ ok: true, updatedCount: updates.length });
+    }
+
+    return jsonResponse({ ok: true, message: 'Clinis Apps Script Webhook Ready' });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: err && err.message ? err.message : String(err) });
+  }
+}
+
+function doGet(e) {
+  return jsonResponse({ ok: true, message: 'Clinis Google Sheets Webhook đang hoạt động' });
+}
+
+function jsonResponse(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
 
   const [isTestingAutoSync, setIsTestingAutoSync] = useState(false);
   const [testAutoSyncMessage, setTestAutoSyncMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -1193,7 +1293,7 @@ export default function PersonnelManager({
     try {
       // Find head staff name
       const matchedHead = staffList.find(s => s.id === deptHeadId);
-      const headName = matchedHead ? matchedHead.name : 'Chưa chỉ định';
+      const headName = matchedHead ? matchedHead.name : '';
 
       const payload: Partial<ServerDepartment> = {
         name: deptName,
@@ -1220,6 +1320,7 @@ export default function PersonnelManager({
         setTimeout(() => setSuccessText(null), 3000);
         clearDeptForm();
         await fetchAllPersonnelData();
+        onRefresh?.();
       } else {
         throw new Error('Lỗi máy chủ Express.');
       }
@@ -1257,6 +1358,7 @@ export default function PersonnelManager({
             setSuccessText(`Đã giải thể đơn vị "${name}".`);
             setTimeout(() => setSuccessText(null), 3000);
             await fetchAllPersonnelData();
+            onRefresh?.();
           } else {
             throw new Error('Lợi ích sáp nhập bị gián đoạn.');
           }
@@ -1300,17 +1402,17 @@ export default function PersonnelManager({
         </div>
 
         {/* Workspace controls */}
-        <div className="flex items-center gap-2 self-start md:self-center">
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-center w-full md:w-auto">
           {activeSubTab === 'staff' && (
             <button
               onClick={() => setIsExcelImportOpen(!isExcelImportOpen)}
-              className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 text-[11px] font-bold rounded-lg border border-slate-200/80 bg-white hover:bg-slate-50 text-slate-700 shadow-3xs active:scale-98 transition dark:bg-slate-900 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="flex-1 sm:flex-none min-h-[40px] cursor-pointer inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] font-bold rounded-lg border border-slate-200/80 bg-white hover:bg-slate-50 text-slate-700 shadow-3xs active:scale-98 transition dark:bg-slate-900 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               {isExcelImportOpen ? 'Đóng Nhập Excel' : 'Nhập Excel'}
             </button>
           )}
-          {activeSubTab !== 'logs' && activeSubTab !== 'printSettings' && (
+          {activeSubTab !== 'logs' && activeSubTab !== 'printSettings' && activeSubTab !== 'themeSettings' && activeSubTab !== 'googleSheets' && activeSubTab !== 'procedures' && (
             <button
               onClick={() => {
                 if (activeSubTab === 'staff') {
@@ -1322,7 +1424,7 @@ export default function PersonnelManager({
                 }
               }}
               style={{ backgroundColor: systemSettings?.themeColor || '#4f46e5' }}
-              className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 text-[11px] font-black rounded-lg text-white hover:opacity-90 shadow-3xs active:scale-98 transition"
+              className="flex-1 sm:flex-none min-h-[40px] cursor-pointer inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-[11px] font-black rounded-lg text-white hover:opacity-90 shadow-3xs active:scale-98 transition"
             >
               <UserPlus className="w-3.5 h-3.5" />
               {activeSubTab === 'depts' ? 'Thêm phòng ban mới' : 'Thêm nhân sự'}
@@ -1332,10 +1434,10 @@ export default function PersonnelManager({
       </div>
 
       {/* Internal Nav Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 adaptive-tab-bar border p-1 rounded-lg w-fit transition-all duration-300">
+      <div className="flex overflow-x-auto no-scrollbar sm:flex-wrap items-center gap-1.5 adaptive-tab-bar border p-1 rounded-lg w-full sm:w-fit transition-all duration-300">
         <button
           onClick={() => { setActiveSubTab('staff'); setErrorText(null); }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
+          className={`shrink-0 whitespace-nowrap min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
             activeSubTab === 'staff'
               ? 'bg-white dark:bg-slate-800 shadow-3xs font-black border border-slate-200/50'
               : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
@@ -1343,12 +1445,12 @@ export default function PersonnelManager({
           style={activeSubTab === 'staff' ? { color: systemSettings?.themeColor || '#4f46e5' } : {}}
         >
           <Users className="w-3.5 h-3.5 text-indigo-500" />
-          Nhân sự Chuyên khoa ({staffList.length})
+          Nhân sự ({staffList.length})
         </button>
 
         <button
           onClick={() => { setActiveSubTab('depts'); setErrorText(null); }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
+          className={`shrink-0 whitespace-nowrap min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
             activeSubTab === 'depts'
               ? 'bg-white dark:bg-slate-800 shadow-3xs font-black border border-slate-200/50'
               : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
@@ -1356,12 +1458,12 @@ export default function PersonnelManager({
           style={activeSubTab === 'depts' ? { color: systemSettings?.themeColor || '#4f46e5' } : {}}
         >
           <Building2 className="w-3.5 h-3.5 text-emerald-500" />
-          Khoa phòng & Thiết chế ({deptList.length})
+          Khoa phòng ({deptList.length})
         </button>
 
         <button
           onClick={() => { setActiveSubTab('procedures'); setErrorText(null); }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
+          className={`shrink-0 whitespace-nowrap min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
             activeSubTab === 'procedures'
               ? 'bg-white dark:bg-slate-800 shadow-3xs font-black border border-slate-200/50'
               : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
@@ -1369,12 +1471,12 @@ export default function PersonnelManager({
           style={activeSubTab === 'procedures' ? { color: systemSettings?.themeColor || '#4f46e5' } : {}}
         >
           <Activity className="w-3.5 h-3.5 text-indigo-500" />
-          Dịch vụ Kỹ thuật ({procedures.length})
+          Kỹ thuật ({procedures.length})
         </button>
 
         <button
           onClick={() => { setActiveSubTab('logs'); setErrorText(null); }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
+          className={`shrink-0 whitespace-nowrap min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
             activeSubTab === 'logs'
               ? 'bg-white dark:bg-slate-800 shadow-3xs font-black border border-slate-200/50'
               : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
@@ -1382,12 +1484,12 @@ export default function PersonnelManager({
           style={activeSubTab === 'logs' ? { color: systemSettings?.themeColor || '#4f46e5' } : {}}
         >
           <History className="w-3.5 h-3.5 text-amber-500" />
-          Nhật ký Nghiệp vụ ({auditLogs.length})
+          Nhật ký ({auditLogs.length})
         </button>
 
         <button
           onClick={() => { setActiveSubTab('printSettings'); setErrorText(null); }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
+          className={`shrink-0 whitespace-nowrap min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
             activeSubTab === 'printSettings'
               ? 'bg-white dark:bg-slate-800 shadow-3xs font-black border border-slate-200/50'
               : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
@@ -1395,12 +1497,12 @@ export default function PersonnelManager({
           style={activeSubTab === 'printSettings' ? { color: systemSettings?.themeColor || '#4f46e5' } : {}}
         >
           <Printer className="w-3.5 h-3.5 text-blue-500" />
-          Cài đặt in ấn
+          Cài đặt in
         </button>
 
         <button
           onClick={() => { setActiveSubTab('themeSettings'); setErrorText(null); }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
+          className={`shrink-0 whitespace-nowrap min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
             activeSubTab === 'themeSettings'
               ? 'bg-white dark:bg-slate-800 shadow-3xs font-black border border-slate-200/50'
               : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
@@ -1408,12 +1510,12 @@ export default function PersonnelManager({
           style={activeSubTab === 'themeSettings' ? { color: systemSettings?.themeColor || '#4f46e5' } : {}}
         >
           <Sparkles className="w-3.5 h-3.5 text-rose-500" />
-          Cấu hình Giao diện 🎨
+          Giao diện 🎨
         </button>
 
         <button
           onClick={() => { setActiveSubTab('googleSheets'); setErrorText(null); }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
+          className={`shrink-0 whitespace-nowrap min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[10.5px] font-bold transition select-none cursor-pointer ${
             activeSubTab === 'googleSheets'
               ? 'bg-white dark:bg-slate-800 shadow-3xs font-black border border-slate-200/50'
               : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
@@ -1421,7 +1523,7 @@ export default function PersonnelManager({
           style={activeSubTab === 'googleSheets' ? { color: systemSettings?.themeColor || '#4f46e5' } : {}}
         >
           <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-          Đồng bộ Google Sheets 📊
+          Google Sheets 📊
         </button>
       </div>
 
@@ -1580,13 +1682,13 @@ export default function PersonnelManager({
           {/* Controls: Search and Filters */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 bg-slate-50 border border-slate-150 p-3 rounded-xl">
             <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3.5" />
               <input
                 type="text"
                 placeholder="Tìm nhân viên theo tên, email, chức danh..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full text-[11px] bg-white border border-slate-200/80 rounded-lg pl-8 pr-3 py-2 focus:ring-1 focus:ring-indigo-500 focus:outline-none"
+                className="w-full min-h-[40px] text-sm sm:text-[11px] bg-white border border-slate-200/80 rounded-lg pl-8 pr-3 py-2 focus:ring-1 focus:ring-indigo-500 focus:outline-none"
               />
             </div>
 
@@ -1594,7 +1696,7 @@ export default function PersonnelManager({
               <select
                 value={deptFilter}
                 onChange={(e) => setDeptFilter(e.target.value)}
-                className="bg-white border border-slate-200/80 rounded-lg text-[10.5px] font-medium px-2 py-2 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                className="flex-1 sm:flex-none min-h-[40px] bg-white border border-slate-200/80 rounded-lg text-[11px] sm:text-[10.5px] font-medium px-2.5 py-2 focus:outline-none focus:ring-1 focus:ring-indigo-500"
               >
                 <option value="all">Tất cả Phòng ban</option>
                 {Array.from(new Set(staffList.map(s => s.departmentName))).map(d => (
@@ -1605,7 +1707,7 @@ export default function PersonnelManager({
               <select
                 value={roleFilter}
                 onChange={(e) => setRoleFilter(e.target.value)}
-                className="bg-white border border-slate-200/80 rounded-lg text-[10.5px] font-medium px-2 py-2 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                className="flex-1 sm:flex-none min-h-[40px] bg-white border border-slate-200/80 rounded-lg text-[11px] sm:text-[10.5px] font-medium px-2.5 py-2 focus:outline-none focus:ring-1 focus:ring-indigo-500"
               >
                 <option value="all">Tất cả vai trò</option>
                 <option value="admin">Quản trị viên (Admin)</option>
@@ -1620,12 +1722,12 @@ export default function PersonnelManager({
           {isStaffFormOpen && (
             <div 
               onClick={clearStaffForm}
-              className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in"
+              className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center z-50 p-0 sm:p-4 animate-fade-in"
             >
               <form 
                 onSubmit={handleSaveStaff} 
                 onClick={(e) => e.stopPropagation()}
-                className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-scale-up text-slate-800"
+                className="bg-white border border-slate-200 rounded-t-2xl sm:rounded-2xl p-4 sm:p-6 shadow-2xl max-w-2xl w-full max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden animate-scale-up text-slate-800"
               >
                 <div className="flex items-center justify-between border-b border-slate-150 pb-3 mb-4 flex-shrink-0">
                   <span className="text-sm font-black text-indigo-950 uppercase tracking-wider flex items-center gap-2">
@@ -1836,8 +1938,122 @@ export default function PersonnelManager({
             </div>
           )}
 
-          {/* Staff Directory Table List */}
-          <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-md bg-white">
+          {/* Staff Directory Mobile Card View (< md) */}
+          <div className="md:hidden space-y-2.5">
+            {filteredStaff.map((staff) => {
+              const isAdmin = staff.role === 'admin';
+              const isTruongKhoa = staff.role === 'truongKhoa';
+              const isPhoKhoa = staff.role === 'phoKhoa';
+              const isNhanVien = staff.role === 'general' || staff.role === 'nhanVien' || !staff.role;
+
+              let statusBadge = 'bg-slate-50 text-slate-600 border-slate-205';
+              if (staff.status === 'Đang làm việc') {
+                statusBadge = 'bg-emerald-50 text-emerald-700 border-emerald-200 font-extrabold';
+              } else if (staff.status === 'Nghỉ không lương') {
+                statusBadge = 'bg-amber-50/60 text-amber-800 border-amber-200 font-extrabold';
+              } else if (staff.status === 'Nghỉ thai sản') {
+                statusBadge = 'bg-pink-50 text-pink-700 border-pink-200 font-extrabold';
+              } else if (staff.status === 'Nghỉ việc') {
+                statusBadge = 'bg-red-50 text-red-700 border-red-200 font-extrabold';
+              }
+
+              return (
+                <div key={staff.id} className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewingStaff(staff);
+                        setIsDetailModalOpen(true);
+                      }}
+                      className="text-left min-w-0 flex-1"
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[13px] font-black text-indigo-700">{staff.name}</span>
+                        {isAdmin && (
+                          <span className="bg-indigo-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded uppercase inline-flex items-center gap-0.5">
+                            <Shield className="w-2.5 h-2.5" /> AD
+                          </span>
+                        )}
+                        {isTruongKhoa && <span className="bg-emerald-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded uppercase">TK</span>}
+                        {isPhoKhoa && <span className="bg-blue-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded uppercase">PK</span>}
+                        {isNhanVien && <span className="bg-slate-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded uppercase">NV</span>}
+                      </div>
+                      <p className="text-[11px] font-bold text-slate-600 mt-0.5">{staff.title} • {staff.departmentName}</p>
+                    </button>
+                    <span className={`shrink-0 text-[9.5px] px-2 py-0.5 rounded-full border whitespace-nowrap ${statusBadge}`}>
+                      {staff.status}
+                    </span>
+                  </div>
+
+                  {staff.passwordResetRequested && (
+                    <div className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1 font-black">
+                      ⚠️ Nhân sự đang yêu cầu khôi phục mật khẩu
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 font-mono">
+                    {staff.phone && (
+                      <a href={`tel:${staff.phone}`} className="inline-flex items-center gap-1 text-slate-800 font-bold hover:text-indigo-600">
+                        <PhoneCall className="w-3 h-3 text-indigo-500" />
+                        {staff.phone}
+                      </a>
+                    )}
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <Mail className="w-3 h-3 text-slate-400 shrink-0" />
+                      {staff.email}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewingStaff(staff);
+                        setIsDetailModalOpen(true);
+                      }}
+                      className="flex-1 min-h-[38px] px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-bold flex items-center justify-center gap-1"
+                    >
+                      <Info className="w-3.5 h-3.5 text-indigo-500" /> Chi tiết
+                    </button>
+                    {staff.passwordResetRequested && (
+                      <button
+                        type="button"
+                        onClick={() => handleResetPasswordByAdmin(staff.id, staff.name)}
+                        className="min-h-[38px] px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-black text-[11px]"
+                      >
+                        Reset
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleEditStaffClick(staff)}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/50 text-indigo-700 text-[11px] font-bold flex items-center justify-center gap-1"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" /> Sửa
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteStaff(staff.id, staff.name)}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50/50 text-rose-700 text-[11px] font-bold flex items-center justify-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Xóa
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+
+            {filteredStaff.length === 0 && (
+              <div className="bg-white border border-slate-200 rounded-xl py-10 px-4 text-center space-y-2">
+                <p className="text-xs font-black text-slate-400 uppercase tracking-widest">Không có nhân sự trùng khớp</p>
+                <p className="text-[10px] text-slate-450">Vui lòng điều chỉnh điều kiện lọc hoặc khai báo nhân sự mới.</p>
+              </div>
+            )}
+          </div>
+
+          {/* Staff Directory Desktop Table List */}
+          <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-200 shadow-md bg-white">
             <table className="w-full text-left border-collapse min-w-[750px]">
               <thead className="bg-slate-800 text-white text-[10px] font-black uppercase tracking-wider select-none border-b border-slate-200">
                 <tr>
@@ -1984,18 +2200,18 @@ export default function PersonnelManager({
 
           {/* Staff Detail View Modal */}
           {isDetailModalOpen && viewingStaff && (
-            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[10000] p-4 animate-fade-in text-slate-800 dark:text-slate-100">
-              <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center z-[10000] p-0 sm:p-4 animate-fade-in text-slate-800 dark:text-slate-100">
+              <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl w-full max-w-lg shadow-xl overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[90vh]">
                 {/* Modal Header with solid theme background */}
                 <div 
-                  className="px-6 py-5 text-white flex items-center justify-between relative"
+                  className="px-4 sm:px-6 py-4 sm:py-5 text-white flex items-center justify-between relative"
                   style={{ backgroundColor: systemSettings?.themeColor || '#4f46e5' }}
                 >
                   <div className="space-y-1">
                     <span className="text-[10px] uppercase tracking-wider font-extrabold text-white/80 flex items-center gap-1">
                       <Info className="w-3.5 h-3.5" /> Chi tiết hồ sơ nhân sự
                     </span>
-                    <h3 className="text-lg font-black tracking-tight">{viewingStaff.name}</h3>
+                    <h3 className="text-base sm:text-lg font-black tracking-tight">{viewingStaff.name}</h3>
                   </div>
                   <button 
                     onClick={() => {
@@ -2009,7 +2225,7 @@ export default function PersonnelManager({
                 </div>
 
                 {/* Modal Body */}
-                <div className="p-6 overflow-y-auto space-y-6">
+                <div className="p-4 sm:p-6 overflow-y-auto space-y-5 sm:space-y-6">
                   {/* Summary Banner with custom styling */}
                   <div className="flex items-center gap-4 bg-slate-50 dark:bg-slate-900 p-4 rounded-xl border border-slate-150 dark:border-slate-850">
                     <div 
@@ -2047,7 +2263,7 @@ export default function PersonnelManager({
                   </div>
 
                   {/* Grid of Attributes */}
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-xs">
                     <div className="space-y-1">
                       <span className="text-[10px] uppercase font-extrabold text-slate-450 dark:text-slate-500 tracking-wider">Bộ phận công tác</span>
                       <p className="font-extrabold text-slate-850 dark:text-slate-200 flex items-center gap-1.5">
@@ -2105,7 +2321,7 @@ export default function PersonnelManager({
                       </div>
                     </div>
 
-                    <div className="col-span-2 space-y-1 border-t border-slate-100 dark:border-slate-850 pt-2.5">
+                    <div className="sm:col-span-2 space-y-1 border-t border-slate-100 dark:border-slate-850 pt-2.5">
                       <span className="text-[10px] uppercase font-extrabold text-slate-450 dark:text-slate-500 tracking-wider">Số điện thoại</span>
                       <p className="font-bold text-slate-805 dark:text-slate-300 flex items-center gap-1.5">
                         <PhoneCall className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
@@ -2115,9 +2331,9 @@ export default function PersonnelManager({
                       </p>
                     </div>
 
-                    <div className="col-span-2 space-y-1 border-t border-slate-100 dark:border-slate-850 pt-2.5">
+                    <div className="sm:col-span-2 space-y-1 border-t border-slate-100 dark:border-slate-850 pt-2.5">
                       <span className="text-[10px] uppercase font-extrabold text-slate-450 dark:text-slate-500 tracking-wider">Thư điện tử (Email)</span>
-                      <p className="font-mono text-slate-805 dark:text-slate-300 flex items-center gap-1.5 select-all">
+                      <p className="font-mono text-slate-805 dark:text-slate-300 flex items-center gap-1.5 select-all break-all">
                         <Mail className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                         {viewingStaff.email ? (
                           <a href={`mailto:${viewingStaff.email}`} className="hover:underline hover:text-indigo-600">{viewingStaff.email}</a>
@@ -2125,7 +2341,7 @@ export default function PersonnelManager({
                       </p>
                     </div>
 
-                    <div className="col-span-2 space-y-1 border-t border-slate-100 dark:border-slate-850 pt-2.5">
+                    <div className="sm:col-span-2 space-y-1 border-t border-slate-100 dark:border-slate-850 pt-2.5">
                       <span className="text-[10px] uppercase font-extrabold text-slate-450 dark:text-slate-500 tracking-wider">Địa chỉ liên hệ</span>
                       <p className="font-bold text-slate-805 dark:text-slate-300 flex items-center gap-1.5">
                         <MapPin className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
@@ -2133,7 +2349,7 @@ export default function PersonnelManager({
                       </p>
                     </div>
 
-                    <div className="col-span-2 space-y-1 border-t border-slate-100 dark:border-slate-850 pt-2.5">
+                    <div className="sm:col-span-2 space-y-1 border-t border-slate-100 dark:border-slate-850 pt-2.5">
                       <span className="text-[10px] uppercase font-extrabold text-slate-450 dark:text-slate-500 tracking-wider">Ghi chú</span>
                       <p className="font-semibold text-slate-600 dark:text-slate-400 italic bg-slate-50 dark:bg-slate-900 p-2.5 rounded-lg border border-slate-100 dark:border-slate-850">
                         {viewingStaff.notes || 'Không có ghi chú nào thêm.'}
@@ -2178,12 +2394,12 @@ export default function PersonnelManager({
           {isDeptFormOpen && (
             <div 
               onClick={clearDeptForm}
-              className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in"
+              className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center z-50 p-0 sm:p-4 animate-fade-in"
             >
               <form 
                 onSubmit={handleSaveDept} 
                 onClick={(e) => e.stopPropagation()}
-                className="bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-scale-up text-slate-800"
+                className="bg-white border border-slate-200 rounded-t-2xl sm:rounded-2xl p-4 sm:p-6 shadow-2xl max-w-2xl w-full max-h-[92vh] sm:max-h-[90vh] flex flex-col overflow-hidden animate-scale-up text-slate-800"
               >
                 <div className="flex items-center justify-between border-b border-slate-150 pb-3 mb-4 flex-shrink-0">
                   <span className="text-sm font-black text-indigo-950 uppercase tracking-wider flex items-center gap-2">
@@ -2353,12 +2569,14 @@ export default function PersonnelManager({
                       <span className="text-slate-800 font-bold block">{dept.phone || 'Chưa thiết lập'}</span>
                     </div>
 
-                    <div className="col-span-2 pt-1 border-t border-slate-100 flex items-center gap-1.5">
+                    <div className="col-span-2 pt-1 border-t border-slate-100 flex items-center gap-1.5 min-h-[22px]">
                       <span className="text-[9.5px] text-slate-400">TRƯỞNG BỘ PHẬN:</span>
-                      <span className="text-[10px] text-indigo-700 font-black flex items-center gap-1">
-                        <Fingerprint className="w-3 h-3 text-indigo-500" />
-                        {dept.headName || 'Chưa chỉ định'}
-                      </span>
+                      {dept.headName && dept.headName !== 'Chưa chỉ định' ? (
+                        <span className="text-[10px] text-indigo-700 font-black flex items-center gap-1">
+                          <Fingerprint className="w-3 h-3 text-indigo-500" />
+                          {dept.headName}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                 </div>
@@ -2687,7 +2905,7 @@ export default function PersonnelManager({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-[9.5px] font-extrabold text-slate-500 uppercase block">Mã số mẫu biểu:</label>
                   <input
@@ -2713,7 +2931,7 @@ export default function PersonnelManager({
             <div className="space-y-3 bg-slate-50/50 p-4 border border-slate-200 rounded-xl">
               <h4 className="text-[11px] font-black text-slate-800 uppercase tracking-widest border-b border-slate-150 pb-1 flex items-center gap-1.5">II. NGƯỜI LẬP BIỂU & PHÊ DUYỆT CHỮ KÝ</h4>
               
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-[9.5px] font-extrabold text-slate-500 uppercase block">Họ tên người lập:</label>
                   <input
@@ -2795,8 +3013,8 @@ export default function PersonnelManager({
           <div 
             className="p-4 rounded-xl border space-y-1.5 shadow-3xs transition-all duration-300"
             style={{ 
-              backgroundColor: `${localSettings.themeColor}05`, 
-              borderColor: `${localSettings.themeColor}22` 
+              backgroundColor: `${normalizeHexColor(localSettings.themeColor)}05`, 
+              borderColor: `${normalizeHexColor(localSettings.themeColor)}22` 
             }}
           >
             <h4 
@@ -2847,7 +3065,7 @@ export default function PersonnelManager({
 
                 <div className="space-y-2">
                   <label className="text-[9.5px] font-extrabold text-slate-500 uppercase block">Mẫu Logo phù hợp:</label>
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {[
                       { key: 'default', label: 'Bệnh viện', icon: '🏥' },
                       { key: 'shield', label: 'Bảo mật', icon: '🛡️' },
@@ -3013,7 +3231,7 @@ export default function PersonnelManager({
                     <div className="relative flex items-center">
                       <input 
                         type="color" 
-                        value={localSettings.themeColor || '#0284c7'} 
+                        value={normalizeHexColor(localSettings.themeColor)} 
                         onChange={(e) => setLocalSettings((prev: any) => ({ ...prev, themeColor: e.target.value }))}
                         className="w-6 h-6 rounded-full border border-white cursor-pointer hover:scale-105 shadow-4xs opacity-0 absolute inset-0 text-[0px] z-20"
                       />
@@ -3029,28 +3247,38 @@ export default function PersonnelManager({
                     {[
                       { 
                         key: 'medical', 
-                        label: 'Lâm Sàng Vital',
-                        previewClass: 'bg-gradient-to-br from-sky-600 via-teal-600 to-emerald-700',
-                        badge: 'Y đức',
-                        desc: 'Sóng điện tim & Chữ thập',
+                        label: 'Cận Lâm Sàng (Ảnh)',
+                        previewClass: 'bg-slate-900',
+                        badge: 'Ảnh mặc định',
+                        desc: 'Phòng Siêu âm & Nội soi',
                         icon: (
-                          <svg className="absolute inset-y-0 right-0 w-full h-full opacity-30 pointer-events-none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" preserveAspectRatio="none">
-                            <path d="M 0,20 L 30,20 L 33,12 L 36,28 L 39,20 L 50,20 L 53,8 L 56,32 L 59,20 L 100,20" fill="none" stroke="#ffffff" strokeWidth="1.2" />
-                          </svg>
+                          <>
+                            <img
+                              src={BANNER_IMAGE_PRESETS.medical.src}
+                              alt={BANNER_IMAGE_PRESETS.medical.alt}
+                              referrerPolicy="no-referrer"
+                              className="absolute inset-0 w-full h-full object-cover"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-r from-slate-950/60 via-slate-900/25 to-transparent" />
+                          </>
                         )
                       },
                       { 
                         key: 'modern', 
-                        label: 'Y Học MedTech',
-                        previewClass: 'bg-gradient-to-br from-[#090a15] via-[#101432] to-[#1a2566]',
-                        badge: 'Số hóa',
-                        desc: 'DNA & Vi điểm sinh học',
+                        label: 'Xét Nghiệm MedTech (Ảnh)',
+                        previewClass: 'bg-slate-950',
+                        badge: 'Ảnh Lab',
+                        desc: 'Phòng Xét nghiệm & Vi điểm',
                         icon: (
-                          <div className="absolute right-1 inset-y-0 w-12 flex items-center justify-center opacity-30">
-                            <svg className="w-8 h-8 text-white animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.5">
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z" />
-                            </svg>
-                          </div>
+                          <>
+                            <img
+                              src={BANNER_IMAGE_PRESETS.modern.src}
+                              alt={BANNER_IMAGE_PRESETS.modern.alt}
+                              referrerPolicy="no-referrer"
+                              className="absolute inset-0 w-full h-full object-cover"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-r from-slate-950/60 via-slate-900/25 to-transparent" />
+                          </>
                         )
                       },
                       { 
@@ -3089,16 +3317,20 @@ export default function PersonnelManager({
                       },
                       { 
                         key: 'radiology', 
-                        label: 'Quang Phổ X-Ray',
-                        previewClass: 'bg-gradient-to-br from-indigo-950 via-slate-900 to-cyan-900',
-                        badge: 'Quang học',
-                        desc: 'Tia quét & Sóng điện từ',
+                        label: 'Quang Phổ X-Ray (Ảnh)',
+                        previewClass: 'bg-slate-950',
+                        badge: 'Ảnh CĐHA',
+                        desc: 'Phòng chụp CT / MRI hiện đại',
                         icon: (
-                          <div className="absolute inset-0 flex flex-col justify-between p-2 opacity-30">
-                            <div className="w-full h-[1px] bg-cyan-300 animate-pulse" />
-                            <div className="w-full h-[1px] bg-cyan-300 opacity-60" />
-                            <div className="w-full h-[1px] bg-cyan-300 opacity-30" />
-                          </div>
+                          <>
+                            <img
+                              src={BANNER_IMAGE_PRESETS.radiology.src}
+                              alt={BANNER_IMAGE_PRESETS.radiology.alt}
+                              referrerPolicy="no-referrer"
+                              className="absolute inset-0 w-full h-full object-cover"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-r from-slate-950/60 via-slate-900/25 to-transparent" />
+                          </>
                         )
                       },
                       { 
@@ -3202,6 +3434,29 @@ export default function PersonnelManager({
                         </button>
                       );
                     })}
+                  </div>
+
+                  {/* Motion & Light Effects Selector for Banner */}
+                  <div className="bg-slate-50/90 border border-slate-200/80 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="space-y-0.5">
+                      <label className="text-[10px] font-extrabold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                        <span>Hiệu ứng chuyển động Banner</span>
+                      </label>
+                      <p className="text-[10.5px] text-slate-500">
+                        Tăng chiều sâu chuyên nghiệp cho banner hình ảnh bằng chuyển động mượt và dải sáng quét nhẹ.
+                      </p>
+                    </div>
+                    <select
+                      value={localSettings.bannerEffect || 'cinematic'}
+                      onChange={(e) => setLocalSettings((prev: any) => ({ ...prev, bannerEffect: e.target.value }))}
+                      className="text-xs font-semibold bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-slate-700 focus:outline-none cursor-pointer sm:min-w-[230px]"
+                    >
+                      <option value="cinematic">Chuyển động chậm + Ánh sáng lướt (Khuyên dùng)</option>
+                      <option value="shimmer">Ảnh tĩnh + Ánh sáng lướt nhẹ</option>
+                      <option value="zoom-hover">Phóng nhẹ khi di chuột</option>
+                      <option value="none">Ảnh tĩnh tiêu chuẩn (Không hiệu ứng)</option>
+                    </select>
                   </div>
 
                   {localSettings.bannerPreset === 'custom' && (
@@ -3569,9 +3824,9 @@ export default function PersonnelManager({
                 <div>
                   <h3 className="font-extrabold text-slate-850 dark:text-white text-xs md:text-sm tracking-tight flex items-center gap-2">
                     Tích hợp Google Sheets nâng cao 📊
-                    {googleAccessToken ? (
+                    {(googleAccessToken || systemSettings?.googleAppsScriptUrl || systemSettings?.googleApiKey || systemSettings?.googleRefreshToken) ? (
                       <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 bg-emerald-50 dark:bg-emerald-950 dark:text-emerald-400 px-2 py-0.5 rounded-full font-black font-sans">
-                        ● Đã kết nối
+                        ● Đã kết nối {systemSettings?.googleAppsScriptUrl ? '(Webhook không cần đăng nhập)' : (!googleAccessToken && systemSettings?.googleApiKey) ? '(API Key công khai)' : ''}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 text-[10px] text-amber-600 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-400 px-2 py-0.5 rounded-full font-bold">
@@ -3607,6 +3862,100 @@ export default function PersonnelManager({
               <p className="text-[10px] text-slate-400 font-medium">Lưu ý: Mọi thay đổi về đường dẫn sẽ tự động lưu trữ và áp dụng ngay lập tức cho các nút đồng bộ.</p>
             </div>
 
+            {/* No-login Sync Block: Apps Script Webhook + API Key */}
+            <div className="p-3.5 bg-emerald-50/40 dark:bg-emerald-950/15 border border-emerald-200/80 dark:border-emerald-900/50 rounded-xl space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 font-black text-[10px] text-emerald-700 dark:text-emerald-400 mb-1 uppercase font-sans">
+                    Khuyên dùng: Không cần đăng nhập Google
+                  </span>
+                  <h4 className="font-extrabold text-slate-900 dark:text-white text-xs">
+                    Đồng bộ bằng Google Apps Script Webhook (Đẩy lên & Tải xuống) hoặc API Key (Tải xuống công khai)
+                  </h4>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black text-slate-600 dark:text-slate-300 uppercase tracking-wider block">
+                    Google Apps Script Webhook URL (2 chiều — Không cần OAuth):
+                  </label>
+                  <input
+                    type="text"
+                    value={systemSettings?.googleAppsScriptUrl || ''}
+                    onChange={(e) => onUpdateSettings?.({ googleAppsScriptUrl: e.target.value })}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    className="w-full text-xs font-mono border border-emerald-200 dark:border-emerald-800/80 rounded-lg bg-white dark:bg-slate-950 text-slate-850 dark:text-slate-200 p-2.5 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/30"
+                  />
+                  <p className="text-[10px] text-slate-500 leading-relaxed">
+                    Dùng khi muốn <strong>Đẩy dữ liệu lên</strong> và <strong>Tải xuống</strong> trực tiếp mà không bao giờ bị hỏi đăng nhập Google hay hết hạn Token.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black text-slate-600 dark:text-slate-300 uppercase tracking-wider block">
+                    Google Sheets API Key (Chỉ tải xuống Sheet công khai):
+                  </label>
+                  <input
+                    type="text"
+                    value={systemSettings?.googleApiKey || ''}
+                    onChange={(e) => onUpdateSettings?.({ googleApiKey: e.target.value })}
+                    placeholder="AIzaSy... (dành cho Sheet chia sẻ công khai)"
+                    className="w-full text-xs font-mono border border-slate-250 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-950 text-slate-850 dark:text-slate-200 p-2.5 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/30"
+                  />
+                  <p className="text-[10px] text-slate-500 leading-relaxed">
+                    Cho phép <strong>Tải dữ liệu từ Google Sheets về</strong> mà không cần đăng nhập nếu file đang bật <em>"Bất kỳ ai có liên kết đều có thể xem/chỉnh sửa"</em>.
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAppsScriptCode(prev => !prev)}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                >
+                  {showAppsScriptCode ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  {showAppsScriptCode ? 'Ẩn hướng dẫn & mã Apps Script mẫu' : 'Xem hướng dẫn & lấy mã Google Apps Script mẫu (Cài đặt 1 lần)'}
+                </button>
+
+                {showAppsScriptCode && (
+                  <div className="mt-2.5 p-3 bg-white dark:bg-slate-950 border border-emerald-200/80 dark:border-slate-800 rounded-lg space-y-2.5">
+                    <ol className="list-decimal list-inside text-[10.5px] text-slate-600 dark:text-slate-300 space-y-1 leading-relaxed font-medium">
+                      <li>Mở file Google Sheets của bạn &rarr; chọn menu <strong>Tiện ích mở rộng (Extensions)</strong> &rarr; <strong>Apps Script</strong>.</li>
+                      <li>Xóa toàn bộ mã mặc định trong trình soạn thảo, dán đoạn mã bên dưới vào và nhấn <strong>Lưu (Ctrl+S)</strong>.</li>
+                      <li>Bấm <strong>Triển khai (Deploy)</strong> &rarr; <strong>Tùy chọn triển khai mới (New deployment)</strong> &rarr; chọn loại <strong>Ứng dụng web (Web app)</strong>.</li>
+                      <li>Ở mục <em>Thực thi dưới dạng (Execute as)</em> chọn <strong>Tôi (Me)</strong>; mục <em>Ai có quyền truy cập (Who has access)</em> chọn <strong>Bất kỳ ai (Anyone)</strong> &rarr; bấm <strong>Triển khai</strong>, cấp quyền 1 lần và copy <strong>URL ứng dụng web (/exec)</strong> dán vào ô Webhook phía trên.</li>
+                    </ol>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Mã nguồn Google Apps Script (Code.gs):</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(APPS_SCRIPT_TEMPLATE);
+                            setCopiedAppsScript(true);
+                            setTimeout(() => setCopiedAppsScript(false), 2500);
+                          } catch {
+                            // Ignore clipboard permission errors
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-bold cursor-pointer transition"
+                      >
+                        {copiedAppsScript ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {copiedAppsScript ? 'Đã sao chép ✓' : 'Sao chép mã Script'}
+                      </button>
+                    </div>
+
+                    <pre className="max-h-52 overflow-auto rounded-lg bg-slate-900 text-emerald-200 p-3 text-[10px] font-mono leading-relaxed select-all">
+                      {APPS_SCRIPT_TEMPLATE}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            </div>
+
             {/* Credentials Setup Drawer Content */}
             <div className="border-t border-slate-200 dark:border-slate-800 pt-3.5 space-y-4">
               {/* Explanation of 403 Error */}
@@ -3624,7 +3973,7 @@ export default function PersonnelManager({
 
               {/* Sol 1: OAuth Playground */}
               <div className="p-3.5 bg-indigo-50/30 dark:bg-slate-900 border border-indigo-100 dark:border-slate-800 rounded-lg space-y-3">
-                <div className="flex justify-between items-start">
+                <div className="flex flex-col sm:flex-row justify-between items-start gap-2">
                   <div>
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950 font-black text-[10px] text-indigo-700 dark:text-indigo-400 mb-1.5 uppercase font-sans">
                       Cách 1: Lấy token qua OAuth Playground (Khuyên dùng)
@@ -3923,7 +4272,7 @@ export default function PersonnelManager({
       {confirmModal && (
         <div 
           onClick={() => setConfirmModal(null)}
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-2.5 sm:p-4 animate-fade-in"
         >
           <div 
             onClick={(e) => e.stopPropagation()}

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { User } from '../types';
+import { CategoryKey, User } from '../types';
 import { USERS } from '../data';
+import { mapDepartmentToCategory, resolveDepartmentHead } from '../utils/department';
+import loginPortalBg from '../assets/images/login_portal_clean_1795520243884.jpg';
 import { 
   Hospital, 
   Shield, 
@@ -17,7 +19,7 @@ import {
 } from 'lucide-react';
 
 interface LoginScreenProps {
-  onLoginSuccess: (user: User) => void;
+  onLoginSuccess: (user: User, preferredCategory?: CategoryKey | 'all') => void;
   initialUser?: User;
   users?: User[];
   departments?: any[];
@@ -37,10 +39,12 @@ export default function LoginScreen({ onLoginSuccess, initialUser, users = USERS
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [currentTime, setCurrentTime] = useState('');
+  const [loginBgError, setLoginBgError] = useState(false);
 
   // Password Login Modal States
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
   const [targetUserForLogin, setTargetUserForLogin] = useState<User | null>(null);
+  const [targetCategoryForLogin, setTargetCategoryForLogin] = useState<CategoryKey | 'all' | null>(null);
   const [enteredPassword, setEnteredPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [resetStatus, setResetStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
@@ -204,56 +208,45 @@ export default function LoginScreen({ onLoginSuccess, initialUser, users = USERS
   };
 
   const handleSelectDepartment = (dept: any) => {
-    // Find matching user in the system
-    let user = users.find(u => u.id === dept.headId);
-    if (!user) {
-      user = users.find(u => u.name === dept.headName && u.departmentName === dept.name);
-    }
-    if (!user) {
-      user = users.find(u => u.departmentName === dept.name);
-    }
-    
-    // Fallback if no user is found for this department
+    const resolvedHead = resolveDepartmentHead(dept, users);
+    let user = resolvedHead.user;
+
+    // Fallback if no user record exists for the designated head (or if no head is designated yet)
     if (!user) {
       const isLeaderDept = (dept.code || '').toLowerCase() === 'bgk-cls' || (dept.name || '').toLowerCase().includes('giám khoa') || (dept.name || '').toLowerCase().includes('admin');
       user = {
         id: `dept_user_${dept.id}`,
-        name: dept.headName || `Trưởng khoa/phòng`,
+        name: resolvedHead.name,
         role: isLeaderDept ? 'admin' : 'general',
         email: `${(dept.code || 'general').toLowerCase()}@hospital.gov.vn`,
         departmentName: dept.name,
-        title: 'Trưởng bộ phận',
+        title: resolvedHead.name ? 'Trưởng bộ phận' : '',
       };
     }
-    
+
+    const deptCategory = mapDepartmentToCategory(dept.code, dept.name) || 'all';
+
     setSelectedUser(user);
     if (user.password) {
       setTargetUserForLogin(user);
+      setTargetCategoryForLogin(deptCategory);
       setEnteredPassword('');
       setPasswordError('');
       setResetStatus('idle');
       setIsPasswordModalOpen(true);
     } else {
       // Instant direct login on click as per user requirement (automatic sign-in)
-      onLoginSuccess(user);
+      onLoginSuccess(user, deptCategory);
     }
   };
 
   const getDeptRole = (dept: any): string => {
-    // Find matching user in the system
-    let user = users.find(u => u.id === dept.headId);
-    if (!user) {
-      user = users.find(u => u.name === dept.headName && u.departmentName === dept.name);
+    const resolvedHead = resolveDepartmentHead(dept, users);
+    if (resolvedHead.user) {
+      return resolvedHead.user.role;
     }
-    if (!user) {
-      user = users.find(u => u.departmentName === dept.name);
-    }
-    if (user) {
-      return user.role;
-    }
-    // Fallback
-    const isLeaderDept = (dept.code || '').toLowerCase() === 'bgk-cls' || 
-                         (dept.name || '').toLowerCase().includes('giám khoa') || 
+    const isLeaderDept = (dept.code || '').toLowerCase() === 'bgk-cls' ||
+                         (dept.name || '').toLowerCase().includes('giám khoa') ||
                          (dept.name || '').toLowerCase().includes('admin');
     if (isLeaderDept) return 'admin';
     return 'general';
@@ -278,7 +271,7 @@ export default function LoginScreen({ onLoginSuccess, initialUser, users = USERS
   });
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 font-sans antialiased flex flex-col items-center justify-center p-4 sm:p-6 md:p-8">
+    <div className="min-h-screen bg-slate-100 text-slate-900 font-sans antialiased flex flex-col items-center justify-center p-3 sm:p-6 md:p-8 overflow-x-hidden relative">
       
       {/* Background Graphic Accents */}
       <div className="absolute top-0 right-0 w-96 h-96 rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
@@ -286,51 +279,75 @@ export default function LoginScreen({ onLoginSuccess, initialUser, users = USERS
 
       <div className="w-full max-w-4xl bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden flex flex-col md:flex-row relative z-10 animate-fade-in duration-300">
         
-        {/* Left Side: Hospital Branding & Active Status */}
-        <div className="w-full md:w-[35%] bg-slate-950 text-white p-6 sm:p-8 flex flex-col justify-between border-b md:border-b-0 md:border-r border-slate-800">
-          <div className="space-y-6">
+        {/* Left Side / Mobile Top: Hospital Branding & Active Status with Background Image */}
+        <div className="w-full md:w-[35%] bg-slate-950 text-white p-4 sm:p-6 md:p-8 flex flex-col justify-between border-b md:border-b-0 md:border-r border-slate-800 relative overflow-hidden group">
+          {/* Background Image Layer + Calibrated Contrast Scrim */}
+          {!loginBgError && (
+            <div className="absolute inset-0 overflow-hidden pointer-events-none select-none">
+              <img
+                src={loginPortalBg}
+                alt="Không gian Bệnh viện và Khoa Cận Lâm Sàng"
+                referrerPolicy="no-referrer"
+                onError={() => setLoginBgError(true)}
+                className="w-full h-full object-cover object-center animate-banner-ken-burns transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+              />
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'linear-gradient(155deg, rgba(6, 10, 26, 0.88) 0%, rgba(11, 17, 38, 0.72) 52%, rgba(9, 14, 34, 0.86) 100%)',
+                }}
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-y-0 -left-1/3 w-1/3 bg-gradient-to-r from-transparent via-indigo-200/15 to-transparent animate-banner-sheen"
+              />
+            </div>
+          )}
+
+          <div className="space-y-3 md:space-y-6 relative z-10">
             {/* Hospital Logo block */}
             <div className="flex items-center gap-3">
-              <div className="bg-gradient-to-br from-indigo-500 to-indigo-700 p-2.5 rounded-lg text-white shadow-md">
-                <Hospital className="w-6 h-6" />
+              <div className="bg-gradient-to-br from-indigo-500 to-indigo-700 p-2 sm:p-2.5 rounded-lg text-white shadow-md ring-1 ring-white/15">
+                <Hospital className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
               <div>
-                <div className="text-[10px] font-extrabold text-indigo-400 tracking-wider uppercase leading-none">Hệ thống Y khoa</div>
-                <h2 className="text-sm font-black tracking-tight text-white mt-1 leading-none">HOSPITAL PORTAL</h2>
+                <div className="text-[10px] font-extrabold text-indigo-300 tracking-wider uppercase leading-none drop-shadow-xs">Hệ thống Y khoa</div>
+                <h2 className="text-sm font-black tracking-tight text-white mt-1 leading-none drop-shadow-xs">HOSPITAL PORTAL</h2>
               </div>
             </div>
 
-            <div className="h-px bg-slate-800 my-4" />
+            <div className="h-px bg-white/15 my-2 md:my-4" />
 
-            <div className="space-y-4">
+            <div className="space-y-2 md:space-y-4">
               <div>
-                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block">Đơn vị quản lý</span>
-                <p className="text-xs font-black text-slate-200 mt-0.5">KHOA CẬN LÂM SÀNG & CHẨN ĐOÁN HÌNH ẢNH</p>
+                <span className="text-[10px] text-slate-300/80 font-bold uppercase tracking-wider block">Đơn vị quản lý</span>
+                <p className="text-xs font-black text-white mt-0.5 drop-shadow-xs">KHOA CẬN LÂM SÀNG & CHẨN ĐOÁN HÌNH ẢNH</p>
               </div>
 
-              <div>
-                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block">Nhiệm vụ trực tiếp</span>
-                <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed font-semibold">
+              <div className="hidden sm:block">
+                <span className="text-[10px] text-slate-300/80 font-bold uppercase tracking-wider block">Nhiệm vụ trực tiếp</span>
+                <p className="text-[11px] text-slate-200/90 mt-0.5 leading-relaxed font-semibold">
                   Kê khai dữ liệu hiệu suất, tiếp nhận kế hoạch chuyển giao ban, đồng bộ biên bản hội ý điều hành y khoa bằng AI.
                 </p>
               </div>
             </div>
           </div>
 
-          <div className="space-y-3 pt-6 md:pt-0">
-            <div className="flex items-center gap-2 text-slate-400">
-              <Clock className="w-4 h-4 text-indigo-400 shrink-0" />
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Thời gian hệ thống</span>
+          <div className="space-y-2 pt-3 md:pt-0 relative z-10">
+            <div className="flex items-center gap-2 text-slate-200">
+              <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-300 shrink-0" />
+              <span className="text-[10px] font-bold text-slate-200 uppercase tracking-wider">Thời gian hệ thống</span>
             </div>
-            <div className="text-[11px] font-mono font-bold text-slate-300 bg-slate-900 border border-slate-800 p-2.5 rounded-lg shadow-inner text-center md:text-left">
+            <div className="text-[11px] font-mono font-bold text-white/95 bg-slate-950/65 backdrop-blur-md border border-white/15 p-2 sm:p-2.5 rounded-lg shadow-inner text-center md:text-left tabular-nums">
               {currentTime || 'Đang đồng bộ...'}
             </div>
           </div>
         </div>
 
         {/* Right Side: Department Selection Grid with Instant Automated Login */}
-        <div className="w-full md:w-[65%] p-6 sm:p-8 flex flex-col justify-between bg-white">
-          <div className="space-y-5">
+        <div className="w-full md:w-[65%] p-4 sm:p-6 md:p-8 flex flex-col justify-between bg-white">
+          <div className="space-y-4 sm:space-y-5">
             <div className="text-center md:text-left space-y-1.5">
               <span className="text-[9px] bg-red-100 text-rose-700 px-2.5 py-1 rounded-full font-extrabold uppercase tracking-widest inline-flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-ping shrink-0" />
@@ -346,6 +363,7 @@ export default function LoginScreen({ onLoginSuccess, initialUser, users = USERS
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
               {sortedDepts.map((dept) => {
                 const { icon, badge } = getDeptCardStyle(dept.code, dept.name);
+                const designatedHeadName = resolveDepartmentHead(dept, users).name;
 
                 return (
                   <button
@@ -366,9 +384,9 @@ export default function LoginScreen({ onLoginSuccess, initialUser, users = USERS
                       </div>
                     </div>
                     
-                    <div className="w-full pt-2 border-t border-slate-100 flex items-center justify-between gap-2 overflow-hidden mt-0.5">
+                    <div className="w-full pt-2 border-t border-slate-100 flex items-center justify-between gap-2 overflow-hidden mt-0.5 min-h-[24px]">
                       <span className="text-[11px] text-slate-700 font-extrabold truncate">
-                        {dept.headName || 'Chưa chỉ định Trưởng khoa/phòng'}
+                        {designatedHeadName}
                       </span>
                       {dept.location && (
                         <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider font-sans shrink-0">
@@ -398,11 +416,11 @@ export default function LoginScreen({ onLoginSuccess, initialUser, users = USERS
             setIsPasswordModalOpen(false);
             setTargetUserForLogin(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-fade-in"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-4 animate-fade-in"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4"
+            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-sm p-4 sm:p-6 space-y-4"
           >
             <div className="flex items-center gap-3 border-b border-slate-100 pb-3">
               <div className="p-2 bg-indigo-50 text-indigo-650 rounded-lg shrink-0 border border-indigo-100">
@@ -428,7 +446,7 @@ export default function LoginScreen({ onLoginSuccess, initialUser, users = USERS
                 e.preventDefault();
                 if (enteredPassword === targetUserForLogin.password) {
                   setIsPasswordModalOpen(false);
-                  onLoginSuccess(targetUserForLogin);
+                  onLoginSuccess(targetUserForLogin, targetCategoryForLogin || undefined);
                 } else {
                   setPasswordError('Mật khẩu không chính xác. Vui lòng kiểm tra lại.');
                 }
@@ -445,7 +463,7 @@ export default function LoginScreen({ onLoginSuccess, initialUser, users = USERS
                     setEnteredPassword(e.target.value);
                     setPasswordError('');
                   }}
-                  className="w-full text-xs font-mono bg-slate-50 border border-slate-250 rounded-lg px-3 py-2.5 focus:ring-1 focus:ring-indigo-500 focus:outline-none"
+                  className="w-full text-base sm:text-xs font-mono bg-slate-50 border border-slate-250 rounded-lg px-3 py-2.5 min-h-[44px] focus:ring-1 focus:ring-indigo-500 focus:outline-none"
                   autoFocus
                 />
                 {passwordError && (
@@ -462,13 +480,13 @@ export default function LoginScreen({ onLoginSuccess, initialUser, users = USERS
                     setIsPasswordModalOpen(false);
                     setTargetUserForLogin(null);
                   }}
-                  className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] rounded-lg cursor-pointer transition select-none text-center"
+                  className="flex-1 min-h-[44px] py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-lg cursor-pointer transition select-none text-center"
                 >
                   Quay lại
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[11px] rounded-lg cursor-pointer transition active:scale-98 shadow-3xs flex items-center justify-center gap-1.5"
+                  className="flex-1 min-h-[44px] py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-lg cursor-pointer transition active:scale-98 shadow-3xs flex items-center justify-center gap-1.5"
                 >
                   <Check className="w-3.5 h-3.5" />
                   Đăng nhập

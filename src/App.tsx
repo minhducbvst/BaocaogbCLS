@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { User, DailyReport, Meeting, Notification as AppNotification, SystemSettings } from './types';
+import { User, DailyReport, Meeting, Notification as AppNotification, SystemSettings, CategoryKey } from './types';
 import { USERS, CATEGORIES, TEMPLATE_ITEMS } from './data';
 import { formatDateToDDMMYYYY } from './utils/date';
+import { normalizeHexColor } from './utils/color';
+import { getUserDepartmentCategory, isCategoryKey, mapDepartmentToCategory, resolveDepartmentHead } from './utils/department';
+import { getBannerImagePreset } from './utils/bannerAssets';
 import Header from './components/Header';
 import Dashboard from './components/Dashboard';
 import ClinicalReportTable from './components/ClinicalReportTable';
@@ -34,12 +37,8 @@ import {
 } from 'lucide-react';
 
 function getDefaultActiveDate() {
-  const now = new Date();
-  const hours = now.getHours();
   const targetDate = new Date();
-  if (hours < 12) {
-    targetDate.setDate(targetDate.getDate() - 1);
-  }
+  targetDate.setDate(targetDate.getDate() - 1);
   const yyyy = targetDate.getFullYear();
   const mm = String(targetDate.getMonth() + 1).padStart(2, '0');
   const dd = String(targetDate.getDate()).padStart(2, '0');
@@ -48,6 +47,13 @@ function getDefaultActiveDate() {
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User>(() => {
+    const savedUserRaw = localStorage.getItem('hospital-logged-in-user');
+    if (savedUserRaw) {
+      try {
+        const parsed = JSON.parse(savedUserRaw);
+        if (parsed && parsed.id) return parsed;
+      } catch {}
+    }
     const savedUserId = localStorage.getItem('hospital-logged-in-user-id');
     if (savedUserId) {
       const found = USERS.find(u => u.id === savedUserId);
@@ -63,6 +69,11 @@ export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
     const savedUserId = localStorage.getItem('hospital-logged-in-user-id');
     return !!savedUserId;
+  });
+  const [loginDeptCategory, setLoginDeptCategory] = useState<CategoryKey | 'all' | null>(() => {
+    const saved = localStorage.getItem('hospital-login-dept-category');
+    if (saved === 'all' || isCategoryKey(saved)) return saved;
+    return null;
   });
   const [users, setUsers] = useState<User[]>(USERS);
   const [reports, setReports] = useState<DailyReport[]>([]);
@@ -85,6 +96,7 @@ export default function App() {
     googleSpreadsheetUrl: "https://docs.google.com/spreadsheets/d/1n7yQQmninnDTVNtIZqCzUEiAI1jRHSj4VTr7pVs3KMM/edit?usp=sharing",
     googleAccessToken: "",
     googleApiKey: "",
+    googleAppsScriptUrl: "",
     googleRefreshToken: "",
     googleClientId: "1067215171120-g7a7fge4vbe050m3oabm896v1k6g6m2f.apps.googleusercontent.com",
     googleClientSecret: "",
@@ -93,16 +105,24 @@ export default function App() {
     bannerStyle: "cover",
     bannerPosition: "center",
     bannerOverlayOpacity: 0.7,
-    bannerRepeat: "no-repeat"
+    bannerRepeat: "no-repeat",
+    bannerEffect: "cinematic"
   });
 
   const [previewSettings, setPreviewSettings] = useState<SystemSettings | null>(null);
   const effectiveSettings = previewSettings || systemSettings;
+  const safeThemeColor = normalizeHexColor(effectiveSettings.themeColor, '#0284c7');
+  const [bannerImgError, setBannerImgError] = useState(false);
+
+  useEffect(() => {
+    setBannerImgError(false);
+  }, [effectiveSettings.bannerPreset, effectiveSettings.bannerUrl]);
 
   const [activeTab, setActiveTab] = useState<'dashboard' | 'report' | 'meetings' | 'search' | 'personnel' | 'work-reports'>('report');
-  const [activeDate, setActiveDate] = useState<string>(getDefaultActiveDate); // Default to today/yesterday based on time of day
+  const [activeDate, setActiveDate] = useState<string>(getDefaultActiveDate); // Default to yesterday (one day before today)
   const [selectedMeetingIdProp, setSelectedMeetingIdProp] = useState<string>('');
   const [latestReportDateWithData, setLatestReportDateWithData] = useState<string | null>(null);
+  const [isMobileEditingReport, setIsMobileEditingReport] = useState<boolean>(false);
   
   const [adminPassword, setAdminPassword] = useState('');
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(() => {
@@ -159,27 +179,61 @@ export default function App() {
       }
 
       const actualUsers = usersData !== undefined ? usersData : users;
+      const actualDepartments = departmentsData !== undefined ? departmentsData : departments;
       if (actualUsers) {
-        // Dynamic update of current user roles/name if edited in admin portal
         const latestUser = currentUserRef.current;
         const savedUserId = localStorage.getItem('hospital-logged-in-user-id');
+        const savedDeptCat = localStorage.getItem('hospital-login-dept-category');
         const targetUserId = savedUserId || (latestUser ? latestUser.id : null);
 
-        if (targetUserId) {
-          const freshMe = actualUsers.find((u: User) => u.id === targetUserId);
-          if (freshMe) {
-            const hasChanged = !latestUser ||
-              freshMe.id !== latestUser.id ||
-              freshMe.name !== latestUser.name ||
-              freshMe.role !== latestUser.role ||
-              freshMe.email !== latestUser.email ||
-              freshMe.departmentName !== latestUser.departmentName ||
-              freshMe.title !== latestUser.title ||
-              freshMe.status !== latestUser.status ||
-              freshMe.shiftCount !== latestUser.shiftCount;
-              
-            if (hasChanged) {
-              setCurrentUser(freshMe);
+        let nextResolvedUser: User | undefined;
+
+        // If logged into a specific room (or via a virtual dept_user_* session), always sync with that room's designated head
+        if (actualDepartments && actualDepartments.length > 0 && ((savedDeptCat && savedDeptCat !== 'all') || targetUserId?.startsWith('dept_user_'))) {
+          const matchedDept = targetUserId?.startsWith('dept_user_')
+            ? actualDepartments.find((d: any) => `dept_user_${d.id}` === targetUserId)
+            : actualDepartments.find((d: any) => mapDepartmentToCategory(d.code, d.name) === savedDeptCat);
+
+          if (matchedDept) {
+            const resolvedHead = resolveDepartmentHead(matchedDept, actualUsers);
+            if (resolvedHead.user) {
+              nextResolvedUser = resolvedHead.user;
+            } else {
+              const isLeaderDept = (matchedDept.code || '').toLowerCase() === 'bgk-cls' ||
+                (matchedDept.name || '').toLowerCase().includes('giám khoa') ||
+                (matchedDept.name || '').toLowerCase().includes('admin');
+              nextResolvedUser = {
+                id: `dept_user_${matchedDept.id}`,
+                name: resolvedHead.name,
+                role: isLeaderDept ? 'admin' : 'general',
+                email: `${(matchedDept.code || 'general').toLowerCase()}@hospital.gov.vn`,
+                departmentName: matchedDept.name,
+                title: resolvedHead.name ? 'Trưởng bộ phận' : '',
+              };
+            }
+          }
+        }
+
+        if (!nextResolvedUser && targetUserId) {
+          nextResolvedUser = actualUsers.find((u: User) => u.id === targetUserId);
+        }
+
+        if (nextResolvedUser) {
+          const hasChanged = !latestUser ||
+            nextResolvedUser.id !== latestUser.id ||
+            nextResolvedUser.name !== latestUser.name ||
+            nextResolvedUser.role !== latestUser.role ||
+            nextResolvedUser.email !== latestUser.email ||
+            nextResolvedUser.departmentName !== latestUser.departmentName ||
+            nextResolvedUser.title !== latestUser.title ||
+            nextResolvedUser.status !== latestUser.status ||
+            nextResolvedUser.shiftCount !== latestUser.shiftCount;
+
+          if (hasChanged) {
+            setCurrentUser(nextResolvedUser);
+            if (localStorage.getItem('hospital-logged-in-user-id')) {
+              localStorage.setItem('hospital-logged-in-user-id', nextResolvedUser.id);
+              localStorage.setItem('hospital-logged-in-user', JSON.stringify(nextResolvedUser));
             }
           }
         }
@@ -358,7 +412,7 @@ export default function App() {
         faviconUrl = effectiveSettings.logoUrl;
       } else {
         // Generate a beautiful theme-colored SVG favicon dynamically
-        const themeColor = effectiveSettings.themeColor || "#0284c7";
+        const themeColor = safeThemeColor;
         let svgContent = "";
         
         if (effectiveSettings.logoPreset === 'cross') {
@@ -649,6 +703,9 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         await fetchAllData();
+        if (data.warning) {
+          setErrorBanner(data.warning);
+        }
         return data.minutes;
       } else {
         throw new Error('Sự cố kết nối máy chủ AI Gemini.');
@@ -741,16 +798,24 @@ export default function App() {
     setActiveTab('meetings');
   };
 
-  const handleLoginSuccess = (user: User) => {
+  const handleLoginSuccess = (user: User, preferredCategory?: CategoryKey | 'all') => {
+    const resolvedCategory = preferredCategory || getUserDepartmentCategory(user) || 'all';
     setCurrentUser(user);
+    setLoginDeptCategory(resolvedCategory);
+    setActiveTab('report');
     setIsLoggedIn(true);
     localStorage.setItem('hospital-logged-in-user-id', user.id);
+    localStorage.setItem('hospital-logged-in-user', JSON.stringify(user));
+    localStorage.setItem('hospital-login-dept-category', resolvedCategory);
   };
 
   const handleLogout = () => {
     setIsLoggedIn(false);
     setIsAdminAuthenticated(false);
+    setLoginDeptCategory(null);
     localStorage.removeItem('hospital-logged-in-user-id');
+    localStorage.removeItem('hospital-logged-in-user');
+    localStorage.removeItem('hospital-login-dept-category');
     sessionStorage.removeItem('hospital-admin-authenticated');
   };
 
@@ -775,13 +840,13 @@ export default function App() {
   }
 
   return (
-    <div className={`min-h-screen ${bgClass} font-sans antialiased selection:bg-indigo-500 selection:text-white transition-colors duration-300 pb-12`}>
+    <div className={`min-h-screen flex flex-col ${bgClass} font-sans antialiased selection:bg-indigo-500 selection:text-white transition-colors duration-300`}>
       <style>{`
         :root {
-          --theme-color: ${effectiveSettings.themeColor};
-          --theme-color-10: ${effectiveSettings.themeColor}1a;
-          --theme-color-20: ${effectiveSettings.themeColor}33;
-          --theme-color-80: ${effectiveSettings.themeColor}cc;
+          --theme-color: ${safeThemeColor};
+          --theme-color-10: ${safeThemeColor}1a;
+          --theme-color-20: ${safeThemeColor}33;
+          --theme-color-80: ${safeThemeColor}cc;
           
           /* Cấu hình các biến thích ứng theo giao diện được chọn */
           --card-bg: ${
@@ -847,11 +912,11 @@ export default function App() {
         @keyframes pulse-subtle {
           0%, 100% {
             transform: scale(1);
-            box-shadow: 0 4px 14px 0px ${effectiveSettings.themeColor}aa, 0 0 10px ${effectiveSettings.themeColor}33;
+            box-shadow: 0 4px 14px 0px ${safeThemeColor}aa, 0 0 10px ${safeThemeColor}33;
           }
           50% {
             transform: scale(1.03);
-            box-shadow: 0 8px 24px 2px ${effectiveSettings.themeColor}, 0 0 20px ${effectiveSettings.themeColor}aa;
+            box-shadow: 0 8px 24px 2px ${safeThemeColor}, 0 0 20px ${safeThemeColor}aa;
           }
         }
         .animate-pulse-subtle {
@@ -1046,29 +1111,29 @@ export default function App() {
         }
 
         .theme-text {
-          color: ${effectiveSettings.themeColor} !important;
+          color: ${safeThemeColor} !important;
         }
         .theme-bg {
-          background-color: ${effectiveSettings.themeColor} !important;
+          background-color: ${safeThemeColor} !important;
         }
         .theme-border {
-          border-color: ${effectiveSettings.themeColor}33 !important;
+          border-color: ${safeThemeColor}33 !important;
         }
         .theme-btn-primary {
-          background-color: ${effectiveSettings.themeColor} !important;
+          background-color: ${safeThemeColor} !important;
           color: white !important;
           transition: all 0.2s ease-in-out;
         }
         .theme-btn-primary:hover {
           opacity: 0.92;
-          box-shadow: 0 4px 12px ${effectiveSettings.themeColor}33;
+          box-shadow: 0 4px 12px ${safeThemeColor}33;
         }
         .theme-bg-soft {
-          background-color: ${effectiveSettings.themeColor}0d !important;
+          background-color: ${safeThemeColor}0d !important;
         }
         .theme-accent-border:focus-within {
-          border-color: ${effectiveSettings.themeColor} !important;
-          box-shadow: 0 0 0 2px ${effectiveSettings.themeColor}22 !important;
+          border-color: ${safeThemeColor} !important;
+          box-shadow: 0 0 0 2px ${safeThemeColor}22 !important;
         }
         /* Muted beautiful borders to reduce high contrast and professional look */
         .border-slate-200 {
@@ -1086,7 +1151,16 @@ export default function App() {
       <Header
         currentUser={currentUser}
         users={users}
-        onUserChange={setCurrentUser}
+        onUserChange={(updatedUser) => {
+          setCurrentUser(updatedUser);
+          if (updatedUser.id !== currentUser.id) {
+            const resolved = getUserDepartmentCategory(updatedUser) || 'all';
+            setLoginDeptCategory(resolved);
+            localStorage.setItem('hospital-logged-in-user-id', updatedUser.id);
+            localStorage.setItem('hospital-logged-in-user', JSON.stringify(updatedUser));
+            localStorage.setItem('hospital-login-dept-category', resolved);
+          }
+        }}
         notifications={notifications}
         onMarkNotificationAsRead={handleMarkNotificationAsRead}
         onMarkAllAsRead={handleMarkAllAsRead}
@@ -1097,37 +1171,81 @@ export default function App() {
         systemSettings={effectiveSettings}
       />
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-4">
+      <div className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-4 pb-4 md:pb-8 space-y-3 sm:space-y-4">
 
         {/* Dynamic Alert and connection checks */}
         {errorBanner && (
-          <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-md p-3 shadow-sm animate-pulse flex items-center justify-between">
-            <div className="flex items-center gap-2">
+          <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-md p-3 shadow-sm animate-pulse flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <AlertCircle className="h-4 w-4 text-rose-600 shrink-0" />
               <div className="text-[11px] font-bold">
                 {errorBanner}
               </div>
             </div>
-            <button onClick={() => setErrorBanner(null)} className="text-[10px] text-rose-500 hover:text-rose-700 bg-white border border-rose-200 rounded px-1.5 py-0.5 font-bold">Bỏ qua</button>
+            <button onClick={() => setErrorBanner(null)} className="shrink-0 text-[10px] text-rose-500 hover:text-rose-700 bg-white border border-rose-200 rounded px-2 py-1 font-bold">Bỏ qua</button>
           </div>
         )}
 
-        {/* App Greeting Banner with Active Date parameters - High Density */}
-        <div 
-          className="text-white rounded-xl p-4 sm:p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 relative overflow-hidden border border-slate-800/20 transition-all duration-300"
+        {/* App Greeting Banner with Active Date parameters - Hidden on mobile daily reporting tab to keep input above the fold */}
+        {(() => {
+          const presetImage = getBannerImagePreset(effectiveSettings.bannerPreset);
+          const isCustomImage = effectiveSettings.bannerPreset === 'custom' && Boolean(effectiveSettings.bannerUrl);
+          const isTiledCustom = isCustomImage && effectiveSettings.bannerRepeat === 'repeat';
+          const hasPhotoBanner = (Boolean(presetImage) || (isCustomImage && !isTiledCustom)) && !bannerImgError;
+          const bannerEffect = effectiveSettings.bannerEffect || 'cinematic';
+          const customOverlayOpacity = effectiveSettings.bannerOverlayOpacity ?? 0.7;
+
+          const objectFitClass = isCustomImage
+            ? effectiveSettings.bannerStyle === 'contain'
+              ? 'object-contain'
+              : effectiveSettings.bannerStyle === 'fill'
+              ? 'object-fill'
+              : effectiveSettings.bannerStyle === 'auto'
+              ? 'object-none'
+              : 'object-cover'
+            : 'object-cover';
+
+          const objectPosClass = isCustomImage
+            ? effectiveSettings.bannerPosition === 'top'
+              ? 'object-top'
+              : effectiveSettings.bannerPosition === 'bottom'
+              ? 'object-bottom'
+              : 'object-center'
+            : 'object-center';
+
+          const motionClass =
+            bannerEffect === 'cinematic'
+              ? 'animate-banner-ken-burns transition-transform duration-700 ease-out group-hover:scale-[1.03]'
+              : bannerEffect === 'zoom-hover'
+              ? 'transition-transform duration-700 ease-out group-hover:scale-[1.04]'
+              : 'transition-transform duration-500 ease-out';
+
+          const showSheen = bannerEffect === 'cinematic' || bannerEffect === 'shimmer';
+
+          return (
+        <div
+          className={`${activeTab === 'report' ? 'hidden md:flex' : 'flex'} group text-white rounded-xl p-3.5 sm:p-5 md:py-5 md:px-6 shadow-md flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4 relative overflow-hidden border border-white/15 ring-1 ring-inset ring-white/10 transition-all duration-300`}
           style={{
-            backgroundImage: effectiveSettings.bannerPreset === 'custom' && effectiveSettings.bannerUrl 
-              ? `linear-gradient(135deg, rgba(15, 23, 42, ${effectiveSettings.bannerOverlayOpacity ?? 0.7}) 0%, rgba(15, 23, 42, ${(effectiveSettings.bannerOverlayOpacity ?? 0.7) * 0.8}) 60%, rgba(2, 132, 199, ${(effectiveSettings.bannerOverlayOpacity ?? 0.7) * 0.4}) 100%), url(${effectiveSettings.bannerUrl})` 
-              : effectiveSettings.bannerPreset === 'medical'
-              ? `linear-gradient(135deg, ${effectiveSettings.themeColor}dd 0%, #0d9488 55%, #0f766e 100%)`
-              : effectiveSettings.bannerPreset === 'modern'
-              ? `linear-gradient(135deg, #090d1a 0%, #101530 45%, #1e1b4b 75%, #312e81 100%)`
+            backgroundColor:
+              effectiveSettings.bannerPreset === 'medical' ? '#062832' :
+              effectiveSettings.bannerPreset === 'modern' ? '#071320' :
+              effectiveSettings.bannerPreset === 'geometric' ? '#059669' :
+              effectiveSettings.bannerPreset === 'pediatric' ? '#e11d48' :
+              effectiveSettings.bannerPreset === 'radiology' ? '#090d24' :
+              effectiveSettings.bannerPreset === 'herbal' ? '#022c22' :
+              effectiveSettings.bannerPreset === 'sunset' ? '#9a3412' :
+              effectiveSettings.bannerPreset === 'aurora' ? '#020617' :
+              effectiveSettings.bannerPreset === 'neon' ? '#09090b' :
+              effectiveSettings.bannerPreset === 'custom' ? '#0f172a' :
+              '#030712',
+            backgroundImage: isTiledCustom
+              ? `linear-gradient(95deg, rgba(15, 23, 42, ${customOverlayOpacity}) 0%, rgba(15, 23, 42, ${customOverlayOpacity * 0.78}) 55%, rgba(2, 132, 199, ${customOverlayOpacity * 0.35}) 100%), url("${effectiveSettings.bannerUrl}")`
+              : presetImage
+              ? presetImage.fallbackBg
               : effectiveSettings.bannerPreset === 'geometric'
               ? `linear-gradient(135deg, #059669 0%, #10b981 35%, #06b6d4 100%)`
               : effectiveSettings.bannerPreset === 'pediatric'
               ? `linear-gradient(135deg, #f43f5e 0%, #fb923c 55%, #fcd34d 100%)`
-              : effectiveSettings.bannerPreset === 'radiology'
-              ? `linear-gradient(135deg, #0f172a 0%, #1e1b4b 45%, #581c87 75%, #06b6d4 100%)`
               : effectiveSettings.bannerPreset === 'herbal'
               ? `linear-gradient(135deg, #064e3b 0%, #022c22 45%, #1c1917 100%)`
               : effectiveSettings.bannerPreset === 'sunset'
@@ -1136,87 +1254,46 @@ export default function App() {
               ? `linear-gradient(135deg, #020617 0%, #064e3b 45%, #0d9488 75%, #10b981 100%)`
               : effectiveSettings.bannerPreset === 'neon'
               ? `linear-gradient(135deg, #09090b 0%, #18181b 50%, #2e1065 100%)`
-              : `linear-gradient(135deg, #030712 0%, #080d1a 45%, #111827 100%)`, // default is "Đêm Trực Obsidian"
-            backgroundSize: effectiveSettings.bannerPreset === 'custom' && effectiveSettings.bannerUrl 
+              : effectiveSettings.bannerPreset === 'custom'
+              ? `linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #0284c7 100%)`
+              : `linear-gradient(135deg, #030712 0%, #080d1a 45%, #111827 100%)`,
+            backgroundSize: isTiledCustom
               ? (effectiveSettings.bannerStyle === 'fill' ? '100% 100%' : effectiveSettings.bannerStyle || 'cover')
               : 'cover',
-            backgroundPosition: effectiveSettings.bannerPreset === 'custom' && effectiveSettings.bannerUrl
-              ? effectiveSettings.bannerPosition || 'center'
-              : 'center',
-            backgroundRepeat: effectiveSettings.bannerPreset === 'custom' && effectiveSettings.bannerUrl
-              ? effectiveSettings.bannerRepeat || 'no-repeat'
-              : 'no-repeat',
+            backgroundPosition: isTiledCustom ? effectiveSettings.bannerPosition || 'center' : 'center',
+            backgroundRepeat: isTiledCustom ? 'repeat' : 'no-repeat',
           }}
         >
-          {/* Preset 1: Lâm Sàng Vital - Heartbeat Line, Plus Network, Circular Halo */}
-          {effectiveSettings.bannerPreset === 'medical' && (
-            <>
-              {/* Pulsing Medical Heartbeat Line SVG */}
-              <svg className="absolute inset-y-0 right-0 w-full md:w-3/4 h-full opacity-[0.12] pointer-events-none select-none mix-blend-overlay" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200" preserveAspectRatio="none">
-                <path d="M 0,100 L 200,100 L 220,70 L 235,130 L 250,100 L 280,100 L 290,40 L 310,165 L 330,90 L 345,100 L 500,100 L 520,70 L 535,130 L 550,100 L 580,100 L 590,40 L 610,165 L 630,90 L 645,100 L 800,100" fill="none" stroke="#ffffff" strokeWidth="2.5" strokeDasharray="1600" strokeDashoffset="1600" className="animate-heartbeat" />
-              </svg>
-              {/* Subtle Floating Hospital Cross Icons with glassmorphic backing */}
-              <div className="absolute right-[25%] top-[15%] opacity-[0.15] pointer-events-none animate-bounce" style={{ animationDuration: '6s' }}>
-                <svg className="w-10 h-10 text-white" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M19 10.5h-5.5V5c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v5.5H5c-.83 0-1.5.67-1.5 1.5s.67 1.5 1.5 1.5h5.5V19c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5v-5.5H19c.83 0 1.5-.67 1.5-1.5s-.67-1.5-1.5-1.5z" />
-                </svg>
-              </div>
-              <div className="absolute left-[35%] bottom-[12%] opacity-[0.08] pointer-events-none animate-bounce" style={{ animationDuration: '9s' }}>
-                <svg className="w-6 h-6 text-white" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M19 10.5h-5.5V5c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v5.5H5c-.83 0-1.5.67-1.5 1.5s.67 1.5 1.5 1.5h5.5V19c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5v-5.5H19c.83 0 1.5-.67 1.5-1.5s-.67-1.5-1.5-1.5z" />
-                </svg>
-              </div>
-              <div className="absolute inset-0 opacity-[0.06] pointer-events-none mix-blend-overlay" style={{ backgroundImage: 'radial-gradient(rgba(255, 255, 255, 0.4) 1px, transparent 1px)', backgroundSize: '16px 16px' }} />
-              <div className="absolute -left-12 -bottom-12 w-64 h-64 rounded-full bg-white/5 blur-2xl pointer-events-none" />
-            </>
+          {/* High-Resolution Photographic Banner Layer */}
+          {hasPhotoBanner && (
+            <div className="absolute inset-0 overflow-hidden pointer-events-none select-none">
+              <img
+                src={isCustomImage ? effectiveSettings.bannerUrl : presetImage!.src}
+                alt={presetImage ? presetImage.alt : effectiveSettings.systemTitle || 'Banner Hệ thống Giao ban Khoa Cận Lâm Sàng'}
+                referrerPolicy="no-referrer"
+                onError={() => setBannerImgError(true)}
+                className={`w-full h-full ${objectFitClass} ${objectPosClass} ${motionClass}`}
+              />
+              {/* Calibrated directional contrast scrim so white Vietnamese text remains crisp */}
+              <div
+                className="absolute inset-0"
+                style={{
+                  background: presetImage
+                    ? presetImage.scrimGradient
+                    : `linear-gradient(95deg, rgba(15, 23, 42, ${customOverlayOpacity}) 0%, rgba(15, 23, 42, ${customOverlayOpacity * 0.78}) 52%, rgba(15, 23, 42, ${customOverlayOpacity * 0.35}) 100%)`,
+                }}
+              />
+              {/* Subtle vertical depth shadow */}
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/35 via-transparent to-slate-950/15" />
+            </div>
           )}
-          
-          {/* Preset 2: Y Học MedTech - Vector DNA Helix, Micro Bio nodes, High-tech glow */}
-          {effectiveSettings.bannerPreset === 'modern' && (
-            <>
-              {/* High-tech glow point */}
-              <div className="absolute right-[15%] top-1/2 -translate-y-1/2 w-72 h-72 rounded-full bg-cyan-500/20 blur-3xl pointer-events-none" />
-              <div className="absolute right-[25%] top-[10%] w-48 h-48 rounded-full bg-indigo-500/15 blur-2xl pointer-events-none" />
-              
-              {/* 3D Rotating DNA Helix built of dynamic base pairs and glowing nodes */}
-              <div className="absolute right-[4%] inset-y-0 w-72 md:w-80 h-full opacity-[0.22] pointer-events-none select-none flex items-center justify-between px-2 mix-blend-screen animate-dna-float">
-                {Array.from({ length: 14 }).map((_, idx) => {
-                  const delay = (idx * 0.18).toFixed(2);
-                  return (
-                    <div key={idx} className="relative w-2 h-20 flex flex-col items-center justify-center">
-                      {/* Connecting Base Pair Rung */}
-                      <div 
-                        className="absolute w-[1.5px] h-14 bg-gradient-to-b from-white/40 via-cyan-400/50 to-white/40 origin-center"
-                        style={{
-                          animation: `dna-line 3.2s ease-in-out infinite`,
-                          animationDelay: `${delay}s`
-                        }}
-                      />
-                      {/* Strand A Node */}
-                      <div 
-                        className="absolute w-2 h-2 rounded-full bg-white shadow-[0_0_8px_#ffffff]"
-                        style={{
-                          animation: `dna-node-a 3.2s ease-in-out infinite`,
-                          animationDelay: `${delay}s`
-                        }}
-                      />
-                      {/* Strand B Node */}
-                      <div 
-                        className="absolute w-2 h-2 rounded-full shadow-[0_0_8px_rgba(34,211,238,0.8)]"
-                        style={{
-                          backgroundColor: effectiveSettings.themeColor || '#22d3ee',
-                          animation: `dna-node-b 3.2s ease-in-out infinite`,
-                          animationDelay: `${delay}s`
-                        }}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
 
-              {/* Lab grid particles */}
-              <div className="absolute inset-0 opacity-[0.06] pointer-events-none" style={{ backgroundImage: 'radial-gradient(#22d3ee 1px, transparent 1px)', backgroundSize: '24px 24px' }} />
-            </>
+          {/* Ambient Specular Light Sheen Effect */}
+          {showSheen && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 bg-gradient-to-r from-transparent via-white/25 to-transparent animate-banner-sheen z-[1]"
+            />
           )}
 
           {/* Preset 3: Ban Mai Sáng - Layered fluid curves and shining sunrise ray */}
@@ -1274,28 +1351,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Preset 7: Radiology (Tia Quét Quang Phổ) - Neon scanning bars, diagnostic digital lines */}
-          {effectiveSettings.bannerPreset === 'radiology' && (
-            <div className="absolute inset-0 overflow-hidden pointer-events-none">
-              {/* High-frequency glowing diagnostic grid or frequency wave */}
-              <div className="absolute right-[8%] inset-y-0 w-80 opacity-[0.25] flex items-center justify-center mix-blend-screen animate-sine-wave-pulse">
-                <svg className="w-full h-32 text-cyan-400" viewBox="0 0 300 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  {/* Grid overlay */}
-                  <path d="M0 10 H300 M0 30 H300 M0 50 H300 M0 70 H300 M0 90 H300 M50 0 V100 M100 0 V100 M150 0 V100 M200 0 V100 M250 0 V100" stroke="rgba(34, 211, 238, 0.15)" strokeWidth="0.5" />
-                  {/* High frequency sine-wave representing sonography/heart signals */}
-                  <path d="M 0,50 Q 15,20 30,50 T 60,50 T 90,50 T 120,50 T 150,50 T 180,50 T 210,50 T 240,50 T 270,50 T 300,50" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                  <path d="M 0,50 Q 15,75 30,50 T 60,50 T 90,50 T 120,50 T 150,50 T 180,50 T 210,50 T 240,50 T 270,50 T 300,50" stroke="#a855f7" strokeWidth="1" strokeLinecap="round" opacity="0.6" />
-                </svg>
-              </div>
-
-              {/* Glowing vertical scanning beam that moves up and down */}
-              <div className="absolute inset-x-0 h-[3px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent opacity-80 shadow-[0_0_12px_#22d3ee] animate-radiology-scan" />
-              <div className="absolute inset-x-0 h-10 bg-gradient-to-b from-cyan-400/10 to-transparent blur-md animate-radiology-scan" />
-
-              {/* Lab-style dust particles */}
-              <div className="absolute inset-0 opacity-[0.05]" style={{ backgroundImage: 'radial-gradient(#a855f7 1.5px, transparent 1.5px)', backgroundSize: '16px 16px' }} />
-            </div>
-          )}
+          {/* Preset 7: Radiology uses high-resolution CT/MRI diagnostic imaging photography above */}
 
           {/* Preset 8: Herbal (Đông Y Cổ Truyền) - Floating natural leaf/energy nodes & organic breeze lines */}
           {effectiveSettings.bannerPreset === 'herbal' && (
@@ -1396,55 +1452,69 @@ export default function App() {
             </div>
           )}
 
-          {/* Preset 5: Custom image overlay */}
-          {effectiveSettings.bannerPreset === 'custom' && (
+          {/* Preset 5: Custom tiled overlay fallback */}
+          {isTiledCustom && (
             <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-black/15 pointer-events-none" />
           )}
 
-          <div className="space-y-1.5 relative z-10 max-w-2xl">
-            <div className="flex items-center gap-1.5 text-[11px] text-white/95 font-extrabold tracking-wider uppercase" style={{ textShadow: '0 1px 3px rgba(0, 0, 0, 0.8)' }}>
+          <div className="space-y-1 sm:space-y-1.5 relative z-10 max-w-2xl min-w-0">
+            <div
+              className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-white/90 font-bold tracking-wider uppercase leading-tight"
+              style={{ textShadow: hasPhotoBanner ? '0 1px 4px rgba(0, 0, 0, 0.75)' : '0 1px 2px rgba(0, 0, 0, 0.25)' }}
+            >
               {effectiveSettings.logoPreset === 'custom' && effectiveSettings.logoUrl ? (
-                <img src={effectiveSettings.logoUrl} className="w-4 h-4 object-contain rounded shrink-0" alt="Logo" referrerPolicy="no-referrer" style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.8))' }} />
+                <img src={effectiveSettings.logoUrl} className="w-3.5 h-3.5 sm:w-4 sm:h-4 object-contain rounded shrink-0" alt="Logo" referrerPolicy="no-referrer" />
               ) : effectiveSettings.logoPreset === 'shield' ? (
-                <Shield className="w-3.5 h-3.5 text-white/95 shrink-0" style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.8))' }} />
+                <Shield className="w-3.5 h-3.5 text-white/95 shrink-0" />
               ) : effectiveSettings.logoPreset === 'cross' ? (
-                <span className="text-xs" style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.8))' }}>❤️</span>
+                <span className="text-xs shrink-0">❤️</span>
               ) : effectiveSettings.logoPreset === 'default' ? (
-                <span className="text-xs" style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.8))' }}>🏥</span>
+                <span className="text-xs shrink-0">🏥</span>
               ) : (
-                <Building2 className="w-3.5 h-3.5 text-white/95 shrink-0" style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.8))' }} />
+                <Building2 className="w-3.5 h-3.5 text-white/95 shrink-0" />
               )}
-              Hệ thống hành chính Bệnh Viện Đa Khoa
+              <span className="truncate">Hệ thống hành chính Bệnh Viện Đa Khoa</span>
             </div>
-            <h2 className="text-lg sm:text-xl md:text-2xl font-black tracking-tight text-white animate-fade-in bg-black/20 backdrop-blur-sm px-4 py-2 rounded-lg inline-block" style={{ textShadow: '0 2px 10px rgba(0, 0, 0, 0.9), 0 4px 20px rgba(0, 0, 0, 0.7), 0 0 1px rgba(0, 0, 0, 0.95)' }}>
+            <h2
+              className="text-lg sm:text-xl md:text-2xl font-black tracking-tight text-white leading-tight animate-fade-in break-words"
+              style={{ textShadow: hasPhotoBanner ? '0 2px 10px rgba(0, 0, 0, 0.8)' : '0 1px 3px rgba(0, 0, 0, 0.28)' }}
+            >
               {effectiveSettings.systemTitle}
             </h2>
-            <p className="text-xs sm:text-sm text-white font-semibold leading-relaxed max-w-xl mt-1.5 animate-fade-in" style={{ textShadow: '0 1.5px 6px rgba(0, 0, 0, 0.85), 0 3px 12px rgba(0, 0, 0, 0.6)' }}>
+            <p
+              className="text-[11.5px] sm:text-sm text-white/90 font-medium sm:font-semibold leading-snug sm:leading-relaxed max-w-xl animate-fade-in"
+              style={{ textShadow: hasPhotoBanner ? '0 1px 6px rgba(0, 0, 0, 0.75)' : '0 1px 2px rgba(0, 0, 0, 0.22)' }}
+            >
               {effectiveSettings.systemSubtitle}
             </p>
           </div>
           
-          <div className="bg-slate-900/60 border border-slate-800/80 rounded-lg p-3 shrink-0 shadow-inner text-right z-10 flex flex-col items-end gap-1 min-w-[180px]">
-            <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Ngày xem giao ban</span>
-            <span className="text-xs font-mono font-bold text-white bg-slate-950 border border-slate-800/60 px-2 py-0.5 rounded">
+          <div className="bg-slate-950/50 backdrop-blur-md border border-white/20 rounded-lg px-3 py-2 sm:p-3 shrink-0 shadow-lg w-full md:w-auto md:min-w-[185px] z-10 flex flex-row md:flex-col items-center md:items-end justify-between md:justify-start gap-2 md:gap-1">
+            <div className="flex flex-col md:items-end min-w-0">
+              <span className="text-[9px] font-bold text-white/80 uppercase tracking-wider leading-none block">Ngày xem giao ban</span>
+              <span className="text-white/95 text-[11px] font-semibold leading-tight mt-0.5 md:hidden truncate">{activeDateFormatted}</span>
+            </div>
+            <span className="text-xs font-mono font-bold text-white bg-white/15 border border-white/25 px-2.5 py-1 md:px-2 md:py-0.5 rounded-md tabular-nums shrink-0">
               {formatDateToDDMMYYYY(activeDate)}
             </span>
-            <span className="text-indigo-300 text-[10px] font-bold leading-none mt-0.5">{activeDateFormatted}</span>
+            <span className="hidden md:block text-white/90 text-[10.5px] font-semibold leading-none mt-0.5">{activeDateFormatted}</span>
           </div>
 
           {/* Background Ambient Aesthetics */}
           <div className="absolute right-0 top-0 translate-x-12 -translate-y-12 w-48 h-48 rounded-full bg-white/5 blur-3xl pointer-events-none" />
           <div className="absolute left-1/3 bottom-0 translate-y-12 w-48 h-48 rounded-full bg-white/5 blur-3xl pointer-events-none" />
         </div>
+          );
+        })()}
 
-        {/* Tab Controls Navigation bar - High Density */}
-        <div className="flex items-center space-x-1 adaptive-tab-bar border p-1 rounded-lg w-fit shadow-xs transition-all duration-300">
+        {/* Tab Controls Navigation bar - Desktop */}
+        <div className="hidden md:flex items-center space-x-1 adaptive-tab-bar border p-1 rounded-lg w-fit shadow-xs transition-all duration-300">
           <button
             onClick={() => setActiveTab('report')}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
               activeTab === 'report' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
             }`}
-            style={activeTab === 'report' ? { backgroundColor: effectiveSettings.themeColor } : {}}
+            style={activeTab === 'report' ? { backgroundColor: safeThemeColor } : {}}
           >
             <ClipboardList className="w-3.5 h-3.5" />
             Kê khai & Phê duyệt số liệu
@@ -1455,7 +1525,7 @@ export default function App() {
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
               activeTab === 'dashboard' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
             }`}
-            style={activeTab === 'dashboard' ? { backgroundColor: effectiveSettings.themeColor } : {}}
+            style={activeTab === 'dashboard' ? { backgroundColor: safeThemeColor } : {}}
           >
             <BarChart3 className="w-3.5 h-3.5" />
             Thống kê & Chỉ số
@@ -1466,7 +1536,7 @@ export default function App() {
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
               activeTab === 'meetings' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
             }`}
-            style={activeTab === 'meetings' ? { backgroundColor: effectiveSettings.themeColor } : {}}
+            style={activeTab === 'meetings' ? { backgroundColor: safeThemeColor } : {}}
           >
             <CalendarCheck2 className="w-3.5 h-3.5" />
             Hội họp & Biên bản AI ✨
@@ -1477,7 +1547,7 @@ export default function App() {
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
               activeTab === 'work-reports' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
             }`}
-            style={activeTab === 'work-reports' ? { backgroundColor: effectiveSettings.themeColor } : {}}
+            style={activeTab === 'work-reports' ? { backgroundColor: safeThemeColor } : {}}
           >
             <Briefcase className="w-3.5 h-3.5" />
             Báo cáo & Chỉ đạo công việc 📋
@@ -1488,7 +1558,7 @@ export default function App() {
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
               activeTab === 'search' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
             }`}
-            style={activeTab === 'search' ? { backgroundColor: effectiveSettings.themeColor } : {}}
+            style={activeTab === 'search' ? { backgroundColor: safeThemeColor } : {}}
           >
             <Search className="w-3.5 h-3.5" />
             Tìm kiếm nâng cao 🔍
@@ -1503,7 +1573,7 @@ export default function App() {
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
                 activeTab === 'personnel' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
               }`}
-              style={activeTab === 'personnel' ? { backgroundColor: effectiveSettings.themeColor } : {}}
+              style={activeTab === 'personnel' ? { backgroundColor: safeThemeColor } : {}}
             >
               <Sliders className="w-3.5 h-3.5" />
               Admin ⚙️
@@ -1527,6 +1597,7 @@ export default function App() {
               activeDate={activeDate}
               setActiveDate={setActiveDate}
               currentUser={currentUser}
+              initialDepartmentCategory={loginDeptCategory || undefined}
               onSaveReport={handleSaveReport}
               onApproveReport={handleApproveReport}
               onBulkSaveReports={handleBulkSaveReports}
@@ -1534,6 +1605,9 @@ export default function App() {
               onRefreshData={fetchAllData}
               onDeleteReport={handleDeleteReport}
               systemSettings={systemSettings}
+              onEditingChange={setIsMobileEditingReport}
+              departments={departments}
+              users={users}
             />
           )}
 
@@ -1577,7 +1651,7 @@ export default function App() {
                   Khu vực Quản trị & Cơ cấu Phòng ban Nhân sự chỉ dành riêng cho tài khoản có vai trò <strong>Quản trị viên (Admin)</strong>.
                 </p>
                 <div className="text-[10px] text-slate-500 bg-slate-50 p-2.5 rounded-lg border border-slate-200/60 font-medium font-semibold">
-                  Tài khoản hiện tại: <strong className="text-slate-800">{currentUser.name}</strong> ({currentUser.departmentName || 'Chưa rõ Chuyên khoa'})
+                  Tài khoản hiện tại: <strong className="text-slate-800">{currentUser.name || currentUser.departmentName}</strong> ({currentUser.departmentName || 'Chưa rõ Chuyên khoa'})
                 </div>
               </div>
               
@@ -1613,22 +1687,98 @@ export default function App() {
       </div>
 
       {/* Footer credits and information */}
-      <footer className="bg-white border-t border-slate-205 mt-12 py-6 text-center text-slate-500 text-[11px]">
+      <footer className="bg-white border-t border-slate-205 mt-4 md:mt-8 pt-4 pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:py-6 text-center text-slate-500 text-[11px]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-1.5">
           <p className="font-bold text-slate-700">Ứng dụng Giao ban khoa Cận lâm sàng & Tự động hóa y khoa</p>
-          <div className="flex items-center justify-center gap-4 text-[10px]">
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px]">
             <span className="flex items-center gap-1">
               <Info className="w-3 h-3 text-slate-400" />
               Công nghệ Gemini-3.5-Flash
             </span>
-            <span className="text-slate-205">|</span>
+            <span className="hidden sm:inline text-slate-205">|</span>
             <span>Bảo mật nội bộ bệnh viện cấp độ 2</span>
-            <span className="text-slate-205">|</span>
+            <span className="hidden sm:inline text-slate-205">|</span>
             <span>Phiên bản v2.05-Release</span>
           </div>
           <p className="text-[9px] text-slate-400 mt-2">&copy; 2026 Sở Y Tế - Phát triển và lập trình bởi Đội Ngũ Công Nghệ Thông Tin Trung Tâm</p>
         </div>
       </footer>
+
+      {/* Fixed Mobile Bottom Tab Navigation (hidden while actively editing daily report numbers) */}
+      {!(activeTab === 'report' && isMobileEditingReport) && (
+      <nav
+        aria-label="Điều hướng chính di động"
+        className={`md:hidden fixed bottom-0 inset-x-0 z-40 pb-safe border-t backdrop-blur-md shadow-[0_-4px_20px_rgba(15,23,42,0.08)] ${
+          effectiveSettings.bgStyle === 'cyberpunk' || effectiveSettings.bgStyle === 'dark-slate'
+            ? 'bg-slate-950/95 border-slate-800 text-slate-300'
+            : 'bg-white/95 border-slate-200 text-slate-600'
+        }`}
+      >
+        <div className={`grid ${currentUser.role === 'admin' ? 'grid-cols-6' : 'grid-cols-5'} px-1 py-1`}>
+          <button
+            type="button"
+            onClick={() => setActiveTab('report')}
+            className="flex flex-col items-center justify-center min-h-[50px] rounded-lg px-0.5 transition active:scale-95 cursor-pointer"
+            style={activeTab === 'report' ? { color: safeThemeColor, backgroundColor: `${safeThemeColor}14` } : {}}
+          >
+            <ClipboardList className="w-4 h-4 mb-0.5 shrink-0" />
+            <span className={`text-[10px] leading-tight truncate max-w-full ${activeTab === 'report' ? 'font-extrabold' : 'font-semibold'}`}>Số liệu</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('dashboard')}
+            className="flex flex-col items-center justify-center min-h-[50px] rounded-lg px-0.5 transition active:scale-95 cursor-pointer"
+            style={activeTab === 'dashboard' ? { color: safeThemeColor, backgroundColor: `${safeThemeColor}14` } : {}}
+          >
+            <BarChart3 className="w-4 h-4 mb-0.5 shrink-0" />
+            <span className={`text-[10px] leading-tight truncate max-w-full ${activeTab === 'dashboard' ? 'font-extrabold' : 'font-semibold'}`}>Thống kê</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('meetings')}
+            className="flex flex-col items-center justify-center min-h-[50px] rounded-lg px-0.5 transition active:scale-95 cursor-pointer"
+            style={activeTab === 'meetings' ? { color: safeThemeColor, backgroundColor: `${safeThemeColor}14` } : {}}
+          >
+            <CalendarCheck2 className="w-4 h-4 mb-0.5 shrink-0" />
+            <span className={`text-[10px] leading-tight truncate max-w-full ${activeTab === 'meetings' ? 'font-extrabold' : 'font-semibold'}`}>Hội họp</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('work-reports')}
+            className="flex flex-col items-center justify-center min-h-[50px] rounded-lg px-0.5 transition active:scale-95 cursor-pointer"
+            style={activeTab === 'work-reports' ? { color: safeThemeColor, backgroundColor: `${safeThemeColor}14` } : {}}
+          >
+            <Briefcase className="w-4 h-4 mb-0.5 shrink-0" />
+            <span className={`text-[10px] leading-tight truncate max-w-full ${activeTab === 'work-reports' ? 'font-extrabold' : 'font-semibold'}`}>Công việc</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('search')}
+            className="flex flex-col items-center justify-center min-h-[50px] rounded-lg px-0.5 transition active:scale-95 cursor-pointer"
+            style={activeTab === 'search' ? { color: safeThemeColor, backgroundColor: `${safeThemeColor}14` } : {}}
+          >
+            <Search className="w-4 h-4 mb-0.5 shrink-0" />
+            <span className={`text-[10px] leading-tight truncate max-w-full ${activeTab === 'search' ? 'font-extrabold' : 'font-semibold'}`}>Tra cứu</span>
+          </button>
+
+          {currentUser.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('personnel')}
+              className="flex flex-col items-center justify-center min-h-[50px] rounded-lg px-0.5 transition active:scale-95 cursor-pointer"
+              style={activeTab === 'personnel' ? { color: safeThemeColor, backgroundColor: `${safeThemeColor}14` } : {}}
+            >
+              <Sliders className="w-4 h-4 mb-0.5 shrink-0" />
+              <span className={`text-[10px] leading-tight truncate max-w-full ${activeTab === 'personnel' ? 'font-extrabold' : 'font-semibold'}`}>Quản trị</span>
+            </button>
+          )}
+        </div>
+      </nav>
+      )}
 
       {/* Push Notifications Preference Center Drawer */}
       <NotificationSettings

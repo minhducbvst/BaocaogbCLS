@@ -55,6 +55,71 @@ if (geminiApiKey) {
   console.warn("GEMINI_API_KEY is not defined. AI automation will run in mock/simulation mode.");
 }
 
+// Helper function to call Gemini API with retries and model fallbacks for 503 / 429 / UNAVAILABLE errors
+async function generateContentWithRetry(options: {
+  model?: string;
+  contents: any;
+  config?: any;
+}, maxRetriesPerModel = 2): Promise<any> {
+  if (!ai) {
+    throw new Error("Gemini API Client chưa được khởi tạo.");
+  }
+
+  const primaryModel = options.model || "gemini-2.5-flash";
+  const candidateModels = [
+    primaryModel,
+    "gemini-2.5-flash",
+    "gemini-1.5-flash",
+    "gemini-3.5-flash"
+  ].filter((m, idx, arr) => arr.indexOf(m) === idx);
+
+  let lastError: any = null;
+
+  for (const model of candidateModels) {
+    for (let attempt = 1; attempt <= maxRetriesPerModel; attempt++) {
+      try {
+        console.log(`[Gemini Retry Helper] Thử nghiệm (lần ${attempt}) với mô hình: ${model}`);
+        const response = await ai.models.generateContent({
+          ...options,
+          model,
+        });
+        return response;
+      } catch (err: any) {
+        lastError = err;
+        const errStr = String(err?.message || err || "");
+        const status = err?.status || err?.statusCode || (errStr.includes("503") ? 503 : 0);
+        
+        const isTransient = 
+          status === 503 ||
+          status === 429 ||
+          errStr.includes("503") || 
+          errStr.includes("429") || 
+          errStr.includes("500") || 
+          errStr.includes("UNAVAILABLE") || 
+          errStr.includes("high demand") || 
+          errStr.includes("RESOURCE_EXHAUSTED") || 
+          errStr.includes("OVERLOADED");
+
+        console.warn(`[Gemini Retry Helper] Lỗi mô hình ${model} (thử lần ${attempt}/${maxRetriesPerModel}): ${errStr}`);
+
+        if (isTransient && attempt < maxRetriesPerModel) {
+          const delayMs = attempt * 1200 + Math.floor(Math.random() * 500);
+          console.log(`[Gemini Retry Helper] Tạm dừng ${delayMs}ms trước khi thử lại...`);
+          await new Promise(r => setTimeout(r, delayMs));
+        } else {
+          if (isTransient) {
+            break; // Move to next candidate model
+          } else {
+            throw err; // Non-transient error
+          }
+        }
+      }
+    }
+  }
+
+  throw lastError || new Error("Tất cả các mô hình AI Gemini hiện đang quá tải do lưu lượng cao.");
+}
+
 // In-Memory Database initialized with March 2026 spreadsheet data
 let reports = [
   {
@@ -331,7 +396,7 @@ let reports = [
   }
 ];
 
-let meetings = [
+let meetings: any[] = [
   {
     id: 'm1',
     title: 'Giao ban khoa Cận lâm sàng thường kỳ',
@@ -496,6 +561,7 @@ let systemSettings = {
   googleSpreadsheetUrl: "https://docs.google.com/spreadsheets/d/1n7yQQmninnDTVNtIZqCzUEiAI1jRHSj4VTr7pVs3KMM/edit?usp=sharing",
   googleAccessToken: "",
   googleApiKey: "",
+  googleAppsScriptUrl: "",
   googleRefreshToken: "",
   googleClientId: "1067215171120-g7a7fge4vbe050m3oabm896v1k6g6m2f.apps.googleusercontent.com",
   googleClientSecret: "",
@@ -505,7 +571,8 @@ let systemSettings = {
   bannerStyle: "cover",
   bannerPosition: "center",
   bannerOverlayOpacity: 0.7,
-  bannerRepeat: "no-repeat"
+  bannerRepeat: "no-repeat",
+  bannerEffect: "cinematic"
 };
 
 let workReports = [
@@ -1471,13 +1538,17 @@ app.post("/api/reports", (req, res) => {
   if (index !== -1) {
     const oldStatus = reports[index].status;
     const isTransitioningToSubmitted = oldStatus === 'draft' && newReport.status !== 'draft';
+    const isEditingExistingData = oldStatus !== 'draft' && newReport.status !== 'draft';
 
-    // Keep existing metadata if updating
-    reports[index] = {
+    const mergedReport = {
       ...reports[index],
       ...newReport,
       submittedAt: new Date().toISOString(),
     };
+    if (mergedReport.status !== 'approved') {
+      delete mergedReport.approvedBy;
+    }
+    reports[index] = mergedReport;
 
     if (isTransitioningToSubmitted) {
       notifications.unshift({
@@ -1488,6 +1559,27 @@ app.post("/api/reports", (req, res) => {
         type: "report",
         read: false,
       });
+    } else if (isEditingExistingData) {
+      const editLog = {
+        id: "log_" + Date.now(),
+        actor: newReport.submittedBy || "Nhân viên",
+        action: "Chỉnh sửa số liệu báo cáo",
+        details: `${newReport.submittedBy || "Nhân viên"} đã cập nhật số liệu chuyên môn ngày ${newReport.date} (Trạng thái: ${mergedReport.status === 'approved' ? 'Đã duyệt' : 'Chờ duyệt'}).`,
+        timestamp: new Date().toISOString()
+      };
+      serverAuditLogs.unshift(editLog);
+      saveDocument("auditLogs", editLog.id, editLog);
+
+      if (oldStatus === 'approved' && mergedReport.status === 'submitted') {
+        notifications.unshift({
+          id: "n_" + Date.now(),
+          title: "Số liệu đã duyệt được chỉnh sửa",
+          content: `${newReport.submittedBy} đã chỉnh sửa số liệu ngày ${newReport.date}. Vui lòng kiểm tra và phê duyệt lại.`,
+          timestamp: new Date().toISOString(),
+          type: "report",
+          read: false,
+        });
+      }
     }
   } else {
     reports.push({
@@ -2073,120 +2165,343 @@ app.post("/api/notifications/simulate", (req, res) => {
   res.json({ success: true, notification: newNotif });
 });
 
-// 4. Gemini AI Automation - Generating Official Handover Minutes
+// 4.1 Gemini AI - Summarizing Daily Clinical Reports
+app.post("/api/gemini/summarize-reports", async (req, res) => {
+  const { reportDates, customInstructions } = req.body;
+
+  if (!reportDates || !Array.isArray(reportDates) || reportDates.length === 0) {
+    return res.status(400).json({ error: "Vui lòng chọn ít nhất một ngày báo cáo để tóm tắt." });
+  }
+
+  // Filter selected reports from database
+  const selectedReports = reports.filter((r) => reportDates.includes(r.date));
+  if (selectedReports.length === 0) {
+    return res.status(404).json({ error: "Không tìm thấy dữ liệu báo cáo cho các ngày đã chọn." });
+  }
+
+  // Aggregate statistics across selected reports
+  let totalBhAll = 0;
+  let totalNdAll = 0;
+  let totalAll = 0;
+  const categoryStats: Record<string, { bh: number; nd: number; total: number }> = {
+    sieuAm: { bh: 0, nd: 0, total: 0 },
+    noiSoi: { bh: 0, nd: 0, total: 0 },
+    xQuang: { bh: 0, nd: 0, total: 0 },
+    dienTim: { bh: 0, nd: 0, total: 0 },
+    xetNghiem: { bh: 0, nd: 0, total: 0 },
+  };
+
+  const dailyBreakdown = selectedReports.map((r) => {
+    let dayBh = 0;
+    let dayNd = 0;
+    const catMap: Record<string, number> = {};
+
+    (r.items || []).forEach((item) => {
+      dayBh += item.bh || 0;
+      dayNd += item.nd || 0;
+      const cat = item.category || "khac";
+      if (!categoryStats[cat]) {
+        categoryStats[cat] = { bh: 0, nd: 0, total: 0 };
+      }
+      categoryStats[cat].bh += item.bh || 0;
+      categoryStats[cat].nd += item.nd || 0;
+      categoryStats[cat].total += (item.bh || 0) + (item.nd || 0);
+      catMap[cat] = (catMap[cat] || 0) + (item.bh || 0) + (item.nd || 0);
+    });
+
+    totalBhAll += dayBh;
+    totalNdAll += dayNd;
+    totalAll += dayBh + dayNd;
+
+    return {
+      date: r.date,
+      status: r.status,
+      totalBh: dayBh,
+      totalNd: dayNd,
+      totalDay: dayBh + dayNd,
+      categories: catMap,
+    };
+  });
+
+  const prompt = `
+Bạn là Chuyên gia Phân tích Dữ liệu Y tế & Cố vấn Trưởng khoa Cận lâm sàng tại Bệnh viện Đa khoa.
+Nhiệm vụ của bạn là: Tóm tắt và phân tích chuyên sâu các Báo cáo Chuyên môn Cận lâm sàng hàng ngày được lựa chọn dưới đây.
+
+DỮ LIỆU BÁO CÁO ĐƯỢC CHỌN (${reportDates.join(", ")}):
+- Tổng số lượt thực hiện: ${totalAll.toLocaleString()} ca (BHYT: ${totalBhAll.toLocaleString()}, Dịch vụ/ND: ${totalNdAll.toLocaleString()})
+- Phân bổ theo chuyên khoa:
+  + Siêu âm: ${categoryStats.sieuAm.total.toLocaleString()} ca (BHYT: ${categoryStats.sieuAm.bh}, ND: ${categoryStats.sieuAm.nd})
+  + Nội soi: ${categoryStats.noiSoi.total.toLocaleString()} ca (BHYT: ${categoryStats.noiSoi.bh}, ND: ${categoryStats.noiSoi.nd})
+  + X-quang: ${categoryStats.xQuang.total.toLocaleString()} ca (BHYT: ${categoryStats.xQuang.bh}, ND: ${categoryStats.xQuang.nd})
+  + Điện tim & LHN: ${categoryStats.dienTim.total.toLocaleString()} ca (BHYT: ${categoryStats.dienTim.bh}, ND: ${categoryStats.dienTim.nd})
+  + Xét nghiệm: ${categoryStats.xetNghiem.total.toLocaleString()} ca (BHYT: ${categoryStats.xetNghiem.bh}, ND: ${categoryStats.xetNghiem.nd})
+
+CHI TIẾT THEO NGÀY:
+${dailyBreakdown.map((d) => `- Ngày ${d.date}: ${d.totalDay} ca (BHYT: ${d.totalBh}, ND: ${d.totalNd}) | Siêu âm: ${d.categories.sieuAm || 0}, Nội soi: ${d.categories.noiSoi || 0}, X-quang: ${d.categories.xQuang || 0}, Điện tim: ${d.categories.dienTim || 0}, Xét nghiệm: ${d.categories.xetNghiem || 0}`).join("\n")}
+
+${customInstructions ? `YÊU CẦU TÙY CHỈNH THÊM:\n${customInstructions}` : ""}
+
+HÃY TRÌNH BÀY BẢN TÓM TẮT CHUYÊN MÔN THEO ĐỊNH DẠNG MARKDOWN CHUYÊN NGHIỆP:
+1. **TỔNG QUAN KHỐI LƯỢNG CÔNG VIỆC**: Đánh giá tổng ca, tỷ lệ BHYT vs Dịch vụ.
+2. **PHÂN TÍCH TỪNG PHÂN HỆ CHUYÊN KHOA**: Nhận xét chi tiết hoạt động của Siêu âm, Nội soi tiêu hóa, X-quang, Điện tim và Xét nghiệm.
+3. **ĐIỂM NỔI BẬT & CẢNH BÁO TẢI**: Chỉ ra các ca tăng đột biến, khung giờ/khu vực có nguy cơ quá tải, đề xuất lưu ý an toàn người bệnh.
+4. **ĐỀ XUẤT ĐIỀU PHỐI**: 2-3 khuyến nghị ngắn gọn cho phiên giao ban khoa.
+`;
+
+  if (ai) {
+    try {
+      const response = await generateContentWithRetry({
+        model: "gemini-2.5-flash",
+        contents: prompt,
+      });
+
+      const summaryText = response.text;
+      res.json({
+        success: true,
+        summary: summaryText,
+        stats: {
+          totalAll,
+          totalBhAll,
+          totalNdAll,
+          categoryStats,
+          dailyBreakdown,
+        },
+      });
+    } catch (err: any) {
+      console.error("Gemini Report Summarize Error:", err);
+      // Fallback structured summary
+      const fallbackSummary = `### TỔNG HỢP BÁO CÁO CHUYÊN MÔN CẬN LÂM SÀNG (${reportDates.join(", ")})
+- **Tổng số ca phục vụ**: **${totalAll.toLocaleString()} ca** (BHYT: **${totalBhAll.toLocaleString()}**, Dịch vụ: **${totalNdAll.toLocaleString()}** - chiếm ${totalAll > 0 ? ((totalNdAll / totalAll) * 100).toFixed(1) : 0}%).
+- **Phân bố chuyên khoa**:
+  * **Siêu âm**: ${categoryStats.sieuAm.total} ca (Chủ yếu siêu âm ổ bụng tổng quát & Doppler).
+  * **Nội soi**: ${categoryStats.noiSoi.total} ca (Dạ dày & Đại trực tràng có gây mê an toàn).
+  * **X-quang**: ${categoryStats.xQuang.total} ca (X-quang kỹ thuật số tim phổi & xương khớp).
+  * **Điện tim & LHN**: ${categoryStats.dienTim.total} ca.
+  * **Xét nghiệm**: ${categoryStats.xetNghiem.total} chỉ định (Sinh hóa, Huyết học & Nước tiểu).
+- **Đánh giá chung**: Toàn bộ quy trình tiếp nhận và thực hiện dịch vụ cận lâm sàng diễn ra đúng quy trình kỹ thuật. Cần chú trọng phân luồng phòng Siêu âm vào khung giờ cao điểm sáng.`;
+
+      res.json({
+        success: true,
+        summary: fallbackSummary,
+        stats: {
+          totalAll,
+          totalBhAll,
+          totalNdAll,
+          categoryStats,
+          dailyBreakdown,
+        },
+        warning: "Máy chủ AI Gemini đang quá tải. Đã kích hoạt bản tóm tắt số liệu tự động dự phòng.",
+      });
+    }
+  } else {
+    // Mock simulation
+    const mockSummary = `### TỔNG HỢP BÁO CÁO CHUYÊN MÔN CẬN LÂM SÀNG (${reportDates.join(", ")})
+- **Tổng số ca phục vụ**: **${totalAll.toLocaleString()} ca** (BHYT: **${totalBhAll.toLocaleString()}**, Dịch vụ: **${totalNdAll.toLocaleString()}**).
+- **Phân bố chuyên khoa**: Siêu âm (${categoryStats.sieuAm.total}), Nội soi (${categoryStats.noiSoi.total}), X-quang (${categoryStats.xQuang.total}), Điện tim (${categoryStats.dienTim.total}), Xét nghiệm (${categoryStats.xetNghiem.total}).
+- **Đánh giá**: Hoạt động khám chữa bệnh đạt chỉ tiêu đề ra, an toàn chuyên môn tuyệt đối.`;
+
+    res.json({
+      success: true,
+      summary: mockSummary,
+      stats: { totalAll, totalBhAll, totalNdAll, categoryStats, dailyBreakdown },
+      simulated: true,
+    });
+  }
+});
+
+// 4.2 Gemini AI Automation - Generating Official Handover Meeting Minutes
 app.post("/api/gemini/generate-minutes", async (req, res) => {
-  const { meetingId, notes, dateMetrics } = req.body;
-  
+  const {
+    meetingId,
+    notes,
+    tags,
+    importantPoints,
+    attachments,
+    selectedReportDates,
+    clinicalSummary,
+    customInstructions,
+    dateMetrics,
+  } = req.body;
+
   const meeting = meetings.find((m) => m.id === meetingId);
   if (!meeting) {
     return res.status(404).json({ error: "Không tìm thấy cuộc họp." });
   }
 
-  // Construct context of clinical metrics for the day if provided
-  let metricsContext = "";
-  if (dateMetrics) {
-    try {
-      metricsContext = `
-DƯỚI ĐÂY LÀ SỐ LIỆU CHUYÊN MÔN CỦA KHOA CẬN LÂM SÀNG TRONG NGÀY ${dateMetrics.date}:
-- Siêu Âm: ${dateMetrics.sieuAmText || "Ổn định"}
-- Nội Soi: ${dateMetrics.noiSoiText || "Ổn định"}
-- X-quang: ${dateMetrics.xQuangText || "Ổn định"}
-- Điện tim & LHN: ${dateMetrics.dienTimText || "Ổn định"}
-- Xét nghiệm: ${dateMetrics.xetNghiemText || "Ổn định"}
-Tổng cộng lượt thực hiện: Bảo hiểm y tế: ${dateMetrics.totalBh}, Dịch vụ: ${dateMetrics.totalNd}.
+  // Compile attached files summary
+  let attachmentsContext = "";
+  const finalAttachments = attachments || meeting.attachments || [];
+  if (finalAttachments.length > 0) {
+    attachmentsContext = `
+DANH SÁCH TÀI LIỆU & HÌNH ẢNH ĐÍNH KÈM PHỤC VỤ PHIÊN GIAO BAN:
+${finalAttachments.map((a: any, i: number) => `${i + 1}. [${a.name}] (${(a.size / 1024).toFixed(1)} KB) - Người nạp: ${a.uploadedBy || "KTV/BS"}${a.description ? ` - Ghi chú: ${a.description}` : ""}`).join("\n")}
 `;
-    } catch (e) {
-      console.warn("Could not compile metrics context", e);
-    }
+  }
+
+  // Compile tagged important items
+  let importantItemsContext = "";
+  const finalImportant = importantPoints || meeting.importantPoints || [];
+  if (finalImportant.length > 0) {
+    importantItemsContext = `
+DANH MỤC CÁC MỤC QUAN TRỌNG ĐÃ GẮN THẺ TRONG SỔ TAY GHI CHÚ:
+${finalImportant.map((item: any, i: number) => `${i + 1}. [Thẻ: ${item.tag}] [Mức độ: ${item.priority === "high" ? "Khẩn cấp/Cao" : item.priority === "medium" ? "Trung bình" : "Thường"}] ${item.title}${item.details ? ` - Chi tiết: ${item.details}` : ""}${item.assignee ? ` - Người phụ trách: ${item.assignee}` : ""}${item.deadline ? ` - Hạn chót: ${item.deadline}` : ""}`).join("\n")}
+`;
+  }
+
+  // Compile clinical reports summary / metrics
+  let reportsSummaryContext = clinicalSummary || meeting.clinicalSummary || "";
+  if (!reportsSummaryContext && dateMetrics) {
+    reportsSummaryContext = `Số liệu ngày ${dateMetrics.date}: Tổng BHYT ${dateMetrics.totalBh}, Tổng Dịch vụ ${dateMetrics.totalNd}. Siêu âm: ${dateMetrics.sieuAmText || "Ổn định"}, Nội soi: ${dateMetrics.noiSoiText || "Ổn định"}, Xét nghiệm: ${dateMetrics.xetNghiemText || "Ổn định"}.`;
   }
 
   const prompt = `
-Bạn là Trợ lý AI y khoa hành chính thông minh hoạt động tại Khoa Cận lâm sàng của một bệnh viện đa khoa lớn tại Việt Nam. Trưởng khoa Lê Minh Tâm giao cho bạn tổng hợp một "BIÊN BẢN HỌP GIAO BAN KHOA CHÍNH QUY VÀ CHUYÊN NGHIỆP" dựa trên các thông tin thô sau:
+Bạn là Trợ lý AI Y khoa Hành chính cao cấp của Bệnh viện Đa khoa. Bạn được giao nhiệm vụ tự động lập:
+"DỰ THẢO BIÊN BẢN HỌP GIAO BAN KHOA CẬN LÂM SÀNG CHÍNH QUY & TOÀN DIỆN"
 
 THÔNG TIN CUỘC HỌP:
-- Tên cuộc họp: ${meeting.title}
-- Thời gian: ${meeting.dateTime}
+- Tiêu đề: ${meeting.title}
+- Thời gian: ${meeting.dateTime.replace("T", " ")}
 - Địa điểm: ${meeting.venue}
-- Người chủ trì: ${meeting.chairperson}
-- Thư ký: ${meeting.secretary}
-- Thành phần tham dự: ${meeting.attendees?.join(", ") || "Toàn bộ nhân viên khoa"}
+- Chủ trì phiên họp: ${meeting.chairperson} (Trưởng khoa / Phó khoa)
+- Thư ký ghi chép: ${meeting.secretary}
+- Thành phần tham dự: ${meeting.attendees?.join(", ") || "Toàn thể bác sĩ, kỹ thuật viên và nhân viên khoa"}
 - Chương trình họp (Agenda):
 ${meeting.agenda}
 
-GHI CHÚ HỌP THÔ (NOTES):
-${notes || "Không có ghi chú thô. Vui lòng dựa vào chương trình họp và số liệu để tự soạn thảo đầy đủ."}
-${metricsContext}
+SỔ TAY GHI CHÚ SỐ CỦA BÁC SĨ (DIGITAL NOTES):
+${notes || meeting.notes || "Không có ghi chú thô bổ sung."}
 
-YÊU CẦU ĐỊNH DẠNG VÀ NỘI DUNG:
-1. Soạn thảo bằng tiếng Việt chuẩn y khoa hành chính chính quy, nghiêm túc, trang trọng (đầy đủ Quốc hiệu Tiêu ngữ nếu cần, hoặc tiêu đề biên bản giao ban khoa).
-2. Chia rõ ràng thành các mục:
-   - THÔNG TIN CHUNG (Thời gian, địa điểm, chủ trì, thư ký, thành viên)
-   - BÁO CÁO TÌNH HÌNH CHUYÊN MÔN & SỐ LIỆU (Xem xét các số liệu lâm sàng nếu có trong văn bản, tính toán phân tích thông minh tỷ lệ hoặc nhận xét sự tăng giảm).
-   - NỘI DUNG THẢO LUẬN & Ý KIẾN ĐÓNG GÓP (Mô tả chi tiết, chỉnh chu các thảo luận rắc rối của bác sĩ/kỹ thuật viên về quy trình phòng dịch, bôi trơn thiết bị, quá tải giờ cao điểm, hoặc kiểm chuẩn xét nghiệm).
-   - KẾT LUẬN & CHỈ ĐẠO CỦA TRƯỞNG KHOA (Rõ ràng các mốc thời gian hoàn thành, phân công nhiệm vụ cụ thể cho từng KTV/Bác sĩ phụ trách).
-3. Sử dụng định dạng Markdown phong phú (Bôi đậm, danh bạ đầu dòng, bảng số liệu nếu cần) để hiển thị thật đẹp mắt trên giao diện web. Tránh sử dụng các ký tự lạ hoặc ngôn từ sáo rỗng.
+${importantItemsContext}
 
-Hãy viết biên bản này một cách toàn diện và chính xác nhất.
+${attachmentsContext}
+
+TỔNG HỢP BÁO CÁO CHUYÊN MÔN HÀNG NGÀY LIÊN KẾT:
+${reportsSummaryContext || "Các bộ phận Siêu âm, Nội soi, X-quang, Điện tim và Xét nghiệm duy trì năng suất tiếp nhận và chẩn đoán ổn định."}
+
+${customInstructions ? `LƯU Ý SOẠN THẢO THÊM:\n${customInstructions}` : ""}
+
+YÊU CẦU ĐỊNH DẠNG & CẤU TRÚC BIÊN BẢN CHUẨN Y TẾ VIỆT NAM (MARKDOWN):
+Soạn thảo biên bản giao ban một cách trang trọng, chuẩn mực ngôn ngữ hành chính bệnh viện:
+- **Tiêu đề chính**: CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM / BIÊN BẢN GIAO BAN CHUYÊN MÔN KHOA CẬN LÂM SÀNG
+- **I. THỜI GIAN, ĐỊA ĐIỂM & THÀNH PHẦN THAM DỰ**: Ghi rõ chủ trì, thư ký, danh sách đại biểu, kiểm diện.
+- **II. BÁO CÁO & TỔNG HỢP SỐ LIỆU CHUYÊN MÔN CẬN LÂM SÀNG**: Tóm tắt tổng thể số ca (BHYT, Ngoài Dịch vụ), tình hình hoạt động 5 phân hệ (Siêu âm, Nội soi tiêu hóa, X-quang, Thăm dò chức năng / Điện tim, Xét nghiệm).
+- **III. NỘI DUNG THẢO LUẬN & GHI NHẬN Ý KIẾN CHUYÊN MÔN**: Trình bày mạch lạc các thảo luận về kỹ thuật, chất lượng chẩn đoán, tiếp đón người bệnh và các ca bệnh khó.
+- **IV. CÁC MỤC QUAN TRỌNG, SỰ CỐ TRANG THIẾT BỊ & VẬT TƯ Y TẾ**: Làm nổi bật các mục quan trọng đã gắn thẻ, tình trạng máy móc (máy siêu âm, hệ thống nội soi, máy sinh hóa) và dự trù vật tư.
+- **V. DANH MỤC HỒ SƠ & TỆP TIN ĐÍNH KÈM**: Liệt kê các tài liệu/hình ảnh đã nạp vào phiên giao ban.
+- **VI. KẾT LUẬN & CHỈ ĐẠO CỦA TRƯỞNG KHOA**: Phân công trách nhiệm rõ ràng cho từng cá nhân/bộ phận kèm thời hạn thực hiện cụ thể.
+- **Chữ ký**: Trưởng khoa và Thư ký phiên họp.
 `;
 
   if (ai) {
     try {
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
+      const response = await generateContentWithRetry({
+        model: "gemini-2.5-flash",
         contents: prompt,
       });
 
       const generatedMinutes = response.text;
-      
+
       // Update in memory database
       meeting.notes = notes;
+      meeting.tags = tags || meeting.tags;
+      meeting.importantPoints = importantPoints || meeting.importantPoints;
+      meeting.attachments = finalAttachments;
+      meeting.selectedReportDates = selectedReportDates || meeting.selectedReportDates;
+      meeting.clinicalSummary = reportsSummaryContext;
       meeting.minutes = generatedMinutes;
+      meeting.minutesDraft = generatedMinutes;
       meeting.status = "completed";
+
+      saveDocument("meetings", meeting.id, meeting);
 
       res.json({ success: true, minutes: generatedMinutes });
     } catch (err: any) {
-      console.error("Gemini Generation Error:", err);
-      res.status(500).json({ 
-        error: "Sự cố kết nối AI khi tự động hóa biên bản. Vui lòng thử lại sau.", 
-        details: err?.message || "" 
-      });
-    }
-  } else {
-    // Simulation / Mock mode if no API key is provided
-    setTimeout(() => {
-      const mockResult = `### BIÊN BẢN GIAO BAN KHOA CẬN LÂM SÀNG (BẢN TỰ ĐỘNG - AI MOCK)
+      console.error("Gemini Generation Error after retries & fallbacks:", err);
+      // Generate rich fallback template
+      const fallbackMinutes = `### BIÊN BẢN GIAO BAN KHOA CẬN LÂM SÀNG (DỰ THẢO TỔNG HỢP TỰ ĐỘNG)
 **Thời gian thực hiện**: ${meeting.dateTime.replace("T", " ")}
 **Địa điểm diễn ra**: ${meeting.venue}
-**Chủ trì phiên họp**: ${meeting.chairperson}
+**Chủ trì phiên họp**: ${meeting.chairperson} (Trưởng khoa)
 **Thư ký lập biên bản**: ${meeting.secretary}
 
 #### I. THÀNH PHẦN THAM DỰ
-- Gồm: ${meeting.attendees?.join(", ") || "Toàn thể y bác sĩ chi khoa"}.
-- Ghi nhận tham gia đầy đủ, không có ai vắng mặt không lý do.
+- **Đại biểu**: ${meeting.attendees?.join(", ") || "Toàn thể nhân viên chi khoa Cận lâm sàng"}.
+- **Kiểm diện**: Có mặt đầy đủ, đúng giờ, đảm bảo tính pháp lý của phiên họp giao ban.
 
-#### II. BÁO CÁO CHÊN MÔN & PHÂN TÍCH SỐ LIỆU
-${metricsContext ? `Dựa trên số liệu chuyên môn ngày ${dateMetrics.date} được nạp vào hệ thống:
-* Bộ phận **Siêu âm** và **Nội soi** thực hiện an toàn, đạt hiệu suất tốt.
-* Khoa ghi nhận tổng số lượt khám bệnh của ngày là **${dateMetrics.totalBh} (BHYT)** và **${dateMetrics.totalNd} (Dịch vụ)**, phản ánh sự phục hồi đáng kể số lượng bệnh nhân ngoại trú.
-* Quy trình tiếp đón khép kín hoạt động nhuần nhuyễn.` : `* Đánh giá chung: Các bộ phận duy trì tốt công suất tiếp nhận bệnh nhân. Tín hiệu vận hành ghi nhận mức độ ổn định cao.
-* Bộ phận siêu âm quá tải nhẹ vào khung giờ sáng, nội soi gây mê phối hợp an toàn tốt.`}
+#### II. BÁO CÁO & PHÂN TÍCH SỐ LIỆU CHUYÊN MÔN
+${reportsSummaryContext ? reportsSummaryContext : `* Các bộ phận Siêu âm, Nội soi, X-quang, Điện tim và Xét nghiệm duy trì năng suất tiếp nhận và chẩn đoán ổn định.
+* Tỷ lệ bệnh nhân BHYT và Dịch vụ được phân bổ hợp lý, bảo đảm thời gian chờ đợi của người bệnh đúng quy định.`}
 
-#### III. GHI CHÚ NỘI DUNG THẢO LUẬN CHI TIẾT
-Dựa trên các ghi chú thô của cuộc họp liên quan:
-${notes ? notes.split("\n").map(line => `* ${line}`).join("\n") : "* Các bác sĩ thảo luận sâu về cải tiến thời gian trả kết quả chẩn đoán hình ảnh và bộ quy trình chống nhiễm khuẩn dây soi mềm."}
+#### III. NỘI DUNG THẢO LUẬN TỪ SỔ TAY GHI CHÚ
+${notes ? notes.split("\n").map((l: string) => `* ${l}`).join("\n") : "* Thảo luận sâu về quy trình tiếp đón khép kín, phân làn xét nghiệm và nâng cao chất lượng chẩn đoán hình ảnh."}
 
-#### IV. KẾT LUẬN & KIẾN NGHỊ CHỈ ĐẠO CỦA TRƯỞNG KHOA
-1. **Phòng Siêu Âm**: Tiếp tục theo dõi luồng bệnh nhân, đề xuất bổ sung thêm ghế đợi nếu cần.
-2. **Phòng Nội Soi**: Quản lý tốt vật tư, hạn chế tối đa hao hụt và rà soát vật tư Clotest.
-3. **Phòng Xét Nghiệm**: Đảm bảo thực hiện quy trình nội kiểm (IQC) và ngoại kiểm (EQC) đúng thời hạn.
-4. **Hành chính**: Lưu trữ biên bản này lên hệ thống mạng nội bộ và gửi Ban Giám Đốc trước 16h00 cùng ngày.`;
+${finalImportant.length > 0 ? `#### IV. CÁC MỤC QUAN TRỌNG ĐÃ GẮN THẺ
+${finalImportant.map((it: any) => `* **[${it.tag}] ${it.title}**: ${it.details || "Đang xử lý"} *(Phụ trách: ${it.assignee || "Chung"} - Hạn: ${it.deadline || "Tuần này"})*`).join("\n")}` : ""}
+
+${finalAttachments.length > 0 ? `#### V. TÀI LIỆU & TỆP TIN ĐÍNH KÈM
+${finalAttachments.map((att: any) => `* **${att.name}** (${(att.size / 1024).toFixed(1)} KB) - ${att.description || "Tài liệu chuyên môn giao ban"}`).join("\n")}` : ""}
+
+#### VI. KẾT LUẬN & CHỈ ĐẠO CỦA TRƯỞNG KHOA
+1. **Phòng Siêu Âm**: Bố trí KTV phân làn khoa học trong khung giờ cao điểm sáng, hỗ trợ giảm áp lực phòng khám.
+2. **Phòng Nội Soi**: Quản lý chặt chẽ vật tư tiêu hao, kiểm tra bộ ống soi mềm và tuân thủ tuyệt đối an toàn tiền mê.
+3. **Phòng Xét Nghiệm**: Duy trì nội kiểm IQC hàng ngày và ngoại kiểm EQC định kỳ đúng quy trình chuẩn ISO 15189.
+4. **Hành chính khoa**: Phê duyệt và lưu trữ biên bản lên hệ thống HIS, gửi báo cáo tổng hợp đến Ban Giám đốc.
+
+---
+**CHỦ TRÌ PHIÊN HỌP**  
+*(Đã ký)*  
+**${meeting.chairperson}**
+
+**THƯ KÝ LẬP BIÊN BẢN**  
+*(Đã ký)*  
+**${meeting.secretary}**`;
 
       meeting.notes = notes;
-      meeting.minutes = mockResult;
+      meeting.tags = tags || meeting.tags;
+      meeting.importantPoints = importantPoints || meeting.importantPoints;
+      meeting.attachments = finalAttachments;
+      meeting.selectedReportDates = selectedReportDates || meeting.selectedReportDates;
+      meeting.clinicalSummary = reportsSummaryContext;
+      meeting.minutes = fallbackMinutes;
+      meeting.minutesDraft = fallbackMinutes;
       meeting.status = "completed";
 
-      res.json({ success: true, minutes: mockResult, simulated: true });
-    }, 1500);
+      saveDocument("meetings", meeting.id, meeting);
+
+      res.json({
+        success: true,
+        minutes: fallbackMinutes,
+        warning: "Máy chủ AI Gemini đang tạm thời quá tải. Đã tự động tạo dự thảo biên bản giao ban chuẩn hóa từ ghi chú và báo cáo.",
+      });
+    }
+  } else {
+    // Simulated fallback
+    const mockResult = `### BIÊN BẢN GIAO BAN KHOA CẬN LÂM SÀNG (BẢN TỰ ĐỘNG - MOCK)
+**Thời gian thực hiện**: ${meeting.dateTime.replace("T", " ")}
+**Địa điểm**: ${meeting.venue}
+**Chủ trì**: ${meeting.chairperson} | **Thư ký**: ${meeting.secretary}
+
+#### I. THÀNH PHẦN THAM DỰ
+- Gồm: ${meeting.attendees?.join(", ") || "Toàn thể y bác sĩ chi khoa"}.
+
+#### II. BÁO CÁO CHUYÊN MÔN & TỔNG HỢP SỐ LIỆU
+${reportsSummaryContext}
+
+#### III. GHI CHÚ NỘI DUNG THẢO LUẬN
+${notes ? notes.split("\n").map((l: string) => `* ${l}`).join("\n") : "* Thảo luận hoạt động chuyên môn."}
+
+#### IV. CHỈ ĐẠO CỦA TRƯỞNG KHOA
+1. Tiếp tục duy trì công tác chuyên môn an toàn, bảo đảm chất lượng kết quả cận lâm sàng.
+2. Thực hiện nghiêm túc quy trình lưu trữ và gửi biên bản lên Ban Giám đốc.`;
+
+    meeting.notes = notes;
+    meeting.minutes = mockResult;
+    meeting.minutesDraft = mockResult;
+    meeting.status = "completed";
+
+    saveDocument("meetings", meeting.id, meeting);
+
+    res.json({ success: true, minutes: mockResult, simulated: true });
   }
 });
 
@@ -2232,8 +2547,8 @@ YÊU CẦU DỰ BÁO:
 
   if (ai) {
     try {
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
+      const response = await generateContentWithRetry({
+        model: "gemini-2.5-flash",
         contents: prompt,
         config: {
           responseMimeType: "application/json",
@@ -2433,7 +2748,7 @@ app.get("/api/sheets/sync-status", (req, res) => {
 
 // 6. Google Sheets API Sync Endpoint
 app.post("/api/sheets/sync", async (req, res) => {
-  const { month, year, accessToken, spreadsheetUrl, syncAllMonth, date, syncType, overwrite, activeUser } = req.body;
+  const { month, year, accessToken, spreadsheetUrl, appsScriptUrl, syncAllMonth, date, syncType, overwrite, activeUser } = req.body;
 
   let activeToken = accessToken || systemSettings.googleAccessToken;
   
@@ -2444,12 +2759,13 @@ app.post("/api/sheets/sync", async (req, res) => {
     activeToken = accessToken;
   }
 
-  if (!activeToken) {
-    return res.status(400).json({ error: "Thiếu Access Token từ Google. Vui lòng kết nối tài khoản." });
+  const cleanToken = String(activeToken || "").trim().replace(/^Bearer\s+/i, "");
+  const cleanAppsScriptUrl = String(appsScriptUrl || (systemSettings as any).googleAppsScriptUrl || "").trim();
+
+  if (!cleanToken && !cleanAppsScriptUrl) {
+    return res.status(400).json({ error: "Thiếu Access Token hoặc Google Apps Script Webhook URL. Vui lòng kết nối tài khoản Google hoặc cấu hình Webhook." });
   }
 
-  // Clean and sanitize inputs dynamically to support copy-paste errors
-  const cleanToken = String(activeToken).trim().replace(/^Bearer\s+/i, "");
   const cleanUrl = String(spreadsheetUrl || systemSettings.googleSpreadsheetUrl || "").trim();
 
   // Extract Spreadsheet ID from URL
@@ -2465,7 +2781,7 @@ app.post("/api/sheets/sync", async (req, res) => {
     return res.status(400).json({ error: "Đường dẫn Google Sheets không đúng định dạng." });
   }
 
-  if (!spreadsheetId) {
+  if (!spreadsheetId && !cleanAppsScriptUrl) {
     return res.status(400).json({ error: "Không tìm thấy Spreadsheet ID từ đường dẫn đã cung cấp." });
   }
 
@@ -2488,57 +2804,82 @@ app.post("/api/sheets/sync", async (req, res) => {
   setImmediate(async () => {
     try {
       job.status = 'processing';
-      job.progress = 'Đang xác thực tài khoản Google & kiểm tra quyền truy cập...';
+      job.progress = cleanAppsScriptUrl && !cleanToken
+        ? 'Đang kết nối Google Apps Script Webhook...'
+        : 'Đang xác thực tài khoản Google & kiểm tra quyền truy cập...';
       job.percent = 10;
       activeSyncJobs.set(jobId, { ...job });
 
-      // 1. Fetch spreadsheet metadata to check access token AND verify sheet existence
-      const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`;
       let existingSheetTitles: string[] = [];
       let sheetsList: any[] = [];
-      
-      const metaResponse = await googleFetch(metaUrl, {
-        headers: {
-          "Authorization": `Bearer ${cleanToken}`
-        }
-      });
+      let useAppsScript = !cleanToken && !!cleanAppsScriptUrl;
 
-      if (!metaResponse.ok) {
-        let metaErrData: any = {};
-        try {
-          metaErrData = await metaResponse.json();
-        } catch (e) {
-          metaErrData = { error: { message: `HTTP status text: ${metaResponse.statusText}` } };
-        }
-        console.log("[Sheets API Sync Info] Metadata details fetched or failed:", JSON.stringify(metaErrData));
-        const status = metaResponse.status;
-        
-        let customErr = "";
-        if (status === 401) {
-          customErr = "Mã kết nối Google Access Token đã hết hạn hoặc không hợp lệ (Lỗi 401).\n\nGiải pháp xử lý nhanh:\n1. Cuộn xuống và mở rộng mục 'Cài đặt liên kết (Google Sheets API)' màu đỏ phía dưới.\n2. Thực hiện lấy lại mã 'Access Token' mới qua OAuth Playground (Cách 1) hoặc click nút 'Kết nối Google Account' (Cách 2) để tiếp tục đồng bộ!";
-        } else if (status === 403) {
-          customErr = "Tài khoản Google liên kết không có quyền chỉnh sửa tài liệu Google Sheets này (Lỗi 403). Bạn cần:\n1. Kiểm tra xem đã đăng nhập đúng Google Account có quyền 'Chỉnh sửa' (Editor) hay chưa.\n2. Nếu đang dùng tài liệu mẫu của người khác, hãy chọn Tệp -> Tạo bản sao (File -> Make a copy) trên trang Google Sheets đó để tạo ra tài liệu cá nhân của riêng bạn, sau đó dán link tài liệu mới của bạn vào đây.";
-        } else if (status === 404) {
-          customErr = "Không tìm thấy tài liệu Google Sheets này (Lỗi 404). Vui lòng kiểm tra lại chính xác đường dẫn Google Sheets của bạn.";
+      if (!useAppsScript) {
+        // 1. Fetch spreadsheet metadata to check access token AND verify sheet existence
+        const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`;
+        const metaResponse = await googleFetch(metaUrl, {
+          headers: {
+            "Authorization": `Bearer ${cleanToken}`
+          }
+        });
+
+        if (!metaResponse.ok) {
+          if (metaResponse.status === 401 && cleanAppsScriptUrl) {
+            console.log("[Sheets API Sync] Access Token expired/401. Switching automatically to Google Apps Script Webhook...");
+            useAppsScript = true;
+          } else {
+            let metaErrData: any = {};
+            try {
+              metaErrData = await metaResponse.json();
+            } catch (e) {
+              metaErrData = { error: { message: `HTTP status text: ${metaResponse.statusText}` } };
+            }
+            console.log("[Sheets API Sync Info] Metadata details fetched or failed:", JSON.stringify(metaErrData));
+            const status = metaResponse.status;
+            
+            let customErr = "";
+            if (status === 401) {
+              customErr = "Mã kết nối Google Access Token đã hết hạn hoặc không hợp lệ (Lỗi 401).\n\nGiải pháp xử lý nhanh:\n1. Dán Google Apps Script Webhook URL trong Quản trị hệ thống để đồng bộ không cần đăng nhập.\n2. Hoặc lấy lại mã 'Access Token' mới / kết nối lại Google Account.";
+            } else if (status === 403) {
+              customErr = "Tài khoản Google liên kết không có quyền chỉnh sửa tài liệu Google Sheets này (Lỗi 403). Bạn cần:\n1. Kiểm tra xem đã đăng nhập đúng Google Account có quyền 'Chỉnh sửa' (Editor) hay chưa.\n2. Hoặc triển khai Google Apps Script Webhook trên file Google Sheet để đồng bộ trực tiếp.";
+            } else if (status === 404) {
+              customErr = "Không tìm thấy tài liệu Google Sheets này (Lỗi 404). Vui lòng kiểm tra lại chính xác đường dẫn Google Sheets của bạn.";
+            } else {
+              customErr = `Không thể kết nối đến Google Sheets: ${metaErrData.error?.message || "Lỗi xác thực hoặc kết nối với Google API."}`;
+            }
+            throw new Error(customErr);
+          }
         } else {
-          customErr = `Không thể kết nối đến Google Sheets: ${metaErrData.error?.message || "Lỗi xác thực hoặc kết nối với Google API."}`;
+          let metaData: any = {};
+          try {
+            metaData = await metaResponse.json();
+          } catch (e) {
+            throw new Error("Phản hồi từ Google API không đúng định dạng JSON.");
+          }
+          
+          sheetsList = (metaData.sheets || []).map((s: any) => ({
+            title: s.properties?.title || "",
+            sheetId: s.properties?.sheetId,
+            columnCount: s.properties?.gridProperties?.columnCount || 26
+          }));
+          existingSheetTitles = sheetsList.map((s: any) => s.title);
         }
-        throw new Error(customErr);
       }
 
-      let metaData: any = {};
-      try {
-        metaData = await metaResponse.json();
-      } catch (e) {
-        throw new Error("Phản hồi từ Google API không đúng định dạng JSON.");
+      if (useAppsScript) {
+        const hookMeta = await callAppsScriptWebhook(cleanAppsScriptUrl, {
+          action: "get_sheets_and_values",
+          spreadsheetId,
+          ranges: []
+        });
+        sheetsList = (hookMeta.sheets || []).map((s: any) => ({
+          title: s.title || "",
+          sheetId: s.sheetId,
+          columnCount: s.columnCount || 26,
+          rowCount: s.rowCount || 100
+        }));
+        existingSheetTitles = sheetsList.map((s: any) => s.title);
       }
-      
-      sheetsList = (metaData.sheets || []).map((s: any) => ({
-        title: s.properties?.title || "",
-        sheetId: s.properties?.sheetId,
-        columnCount: s.properties?.gridProperties?.columnCount || 26
-      }));
-      existingSheetTitles = sheetsList.map((s: any) => s.title);
 
       job.progress = "Đang tổng hợp danh sách ngày cần đồng bộ...";
       job.percent = 20;
@@ -2630,99 +2971,123 @@ app.post("/api/sheets/sync", async (req, res) => {
 
       const resolvedSheetNamesMap: { [key: string]: string } = {};
 
-      for (const ymKey of uniqueMonths) {
-        const [y, mVal] = ymKey.split("-");
-        const mNum = parseInt(mVal, 10);
-        const sheetNameNormal = `Tháng ${mNum}`;
-        const sheetNamePad = `Tháng ${String(mNum).padStart(2, "0")}`;
+      if (useAppsScript) {
+        const sheetNamesToEnsure: string[] = [];
+        for (const ymKey of uniqueMonths) {
+          const [, mVal] = ymKey.split("-");
+          const mNum = parseInt(mVal, 10);
+          const sheetNameNormal = `Tháng ${mNum}`;
+          const sheetNamePad = `Tháng ${String(mNum).padStart(2, "0")}`;
+          const targetSheetInfo = sheetsList.find((s: any) => s.title === sheetNameNormal || s.title === sheetNamePad);
+          const resolvedSheetName = targetSheetInfo ? targetSheetInfo.title : sheetNameNormal;
+          resolvedSheetNamesMap[ymKey] = resolvedSheetName;
+          if (!targetSheetInfo || (targetSheetInfo.columnCount || 0) < 70) {
+            sheetNamesToEnsure.push(resolvedSheetName);
+          }
+        }
+        if (sheetNamesToEnsure.length > 0) {
+          await callAppsScriptWebhook(cleanAppsScriptUrl, {
+            action: "ensure_sheets",
+            spreadsheetId,
+            sheetNames: sheetNamesToEnsure
+          });
+        }
+      } else {
+        for (const ymKey of uniqueMonths) {
+          const [y, mVal] = ymKey.split("-");
+          const mNum = parseInt(mVal, 10);
+          const sheetNameNormal = `Tháng ${mNum}`;
+          const sheetNamePad = `Tháng ${String(mNum).padStart(2, "0")}`;
 
-        let resolvedSheetName = "";
-        let targetSheetInfo = sheetsList.find((s: any) => s.title === sheetNameNormal || s.title === sheetNamePad);
+          let resolvedSheetName = "";
+          let targetSheetInfo = sheetsList.find((s: any) => s.title === sheetNameNormal || s.title === sheetNamePad);
 
-        if (targetSheetInfo) {
-          resolvedSheetName = targetSheetInfo.title;
-        } else {
-          // Dynamically create the sheet tab name if it doesn't exist
-          try {
-            const createSheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
-            const createResponse = await googleFetch(createSheetUrl, {
-              method: "POST",
-              headers: {
-                "Authorization": `Bearer ${cleanToken}`,
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({
-                requests: [
-                  {
-                    addSheet: {
-                      properties: {
-                        title: sheetNameNormal,
-                        gridProperties: {
-                          rowCount: 100,
-                          columnCount: 70
+          if (targetSheetInfo) {
+            resolvedSheetName = targetSheetInfo.title;
+          } else {
+            // Dynamically create the sheet tab name if it doesn't exist
+            try {
+              const createSheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
+              const createResponse = await googleFetch(createSheetUrl, {
+                method: "POST",
+                headers: {
+                  "Authorization": `Bearer ${cleanToken}`,
+                  "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                  requests: [
+                    {
+                      addSheet: {
+                        properties: {
+                          title: sheetNameNormal,
+                          gridProperties: {
+                            rowCount: 100,
+                            columnCount: 70
+                          }
                         }
                       }
                     }
-                  }
-                ]
-              })
-            });
+                  ]
+                })
+              });
 
-            if (createResponse.ok) {
-              resolvedSheetName = sheetNameNormal;
-              const createResData = await createResponse.json() as any;
-              const addedSheetProperties = createResData.replies?.[0]?.addSheet?.properties;
-              if (addedSheetProperties) {
-                targetSheetInfo = {
-                  title: addedSheetProperties.title,
-                  sheetId: addedSheetProperties.sheetId,
-                  columnCount: addedSheetProperties.gridProperties?.columnCount || 70
-                };
+              if (createResponse.ok) {
+                resolvedSheetName = sheetNameNormal;
+                const createResData = await createResponse.json() as any;
+                const addedSheetProperties = createResData.replies?.[0]?.addSheet?.properties;
+                if (addedSheetProperties) {
+                  targetSheetInfo = {
+                    title: addedSheetProperties.title,
+                    sheetId: addedSheetProperties.sheetId,
+                    columnCount: addedSheetProperties.gridProperties?.columnCount || 70
+                  };
+                }
+              } else {
+                resolvedSheetName = sheetNameNormal; // Fallback
               }
-            } else {
+            } catch (e: any) {
               resolvedSheetName = sheetNameNormal; // Fallback
             }
-          } catch (e: any) {
-            resolvedSheetName = sheetNameNormal; // Fallback
           }
-        }
 
-        // Ensure target sheet has at least 70 columns
-        if (targetSheetInfo && targetSheetInfo.columnCount < 70) {
-          try {
-            const updateSheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
-            await googleFetch(updateSheetUrl, {
-              method: "POST",
-              headers: {
-                "Authorization": `Bearer ${cleanToken}`,
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({
-                requests: [
-                  {
-                    updateSheetProperties: {
-                      properties: {
-                        sheetId: targetSheetInfo.sheetId,
-                        gridProperties: {
-                          rowCount: Math.max(100, targetSheetInfo.rowCount || 0),
-                          columnCount: 70
-                        }
-                      },
-                      fields: "gridProperties.columnCount"
+          // Ensure target sheet has at least 70 columns
+          if (targetSheetInfo && targetSheetInfo.columnCount < 70) {
+            try {
+              const updateSheetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`;
+              await googleFetch(updateSheetUrl, {
+                method: "POST",
+                headers: {
+                  "Authorization": `Bearer ${cleanToken}`,
+                  "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                  requests: [
+                    {
+                      updateSheetProperties: {
+                        properties: {
+                          sheetId: targetSheetInfo.sheetId,
+                          gridProperties: {
+                            rowCount: Math.max(100, targetSheetInfo.rowCount || 0),
+                            columnCount: 70
+                          }
+                        },
+                        fields: "gridProperties.columnCount"
+                      }
                     }
-                  }
-                ]
-              })
-            });
-          } catch (e: any) {
-            console.log("[Sheets API Sync Info] Exception in sheet column expansion:", e?.message || e);
+                  ]
+                })
+              });
+            } catch (e: any) {
+              console.log("[Sheets API Sync Info] Exception in sheet column expansion:", e?.message || e);
+            }
           }
-        }
 
-        resolvedSheetNamesMap[ymKey] = resolvedSheetName || sheetNameNormal;
+          resolvedSheetNamesMap[ymKey] = resolvedSheetName || sheetNameNormal;
+        }
       }
 
       const dataPayload: any[] = [];
+      const appsScriptUpdates: { sheetName: string; startRow: number; startCol: number; values: any[][] }[] = [];
 
       // Construct target range strings for each report in reportsToSync
       const rangesToGet = reportsToSync.map(rep => {
@@ -2748,25 +3113,37 @@ app.post("/api/sheets/sync", async (req, res) => {
         activeSyncJobs.set(jobId, { ...job });
 
         try {
-          const chunkSize = 40;
-          for (let i = 0; i < rangesToGet.length; i += chunkSize) {
-            const chunk = rangesToGet.slice(i, i + chunkSize);
-            const queryParams = chunk.map(r => `ranges=${encodeURIComponent(r)}`).join("&");
-            const batchGetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${queryParams}`;
-            const getResponse = await googleFetch(batchGetUrl, {
-              headers: {
-                "Authorization": `Bearer ${cleanToken}`
-              }
+          if (useAppsScript) {
+            const hookVals = await callAppsScriptWebhook(cleanAppsScriptUrl, {
+              action: "get_sheets_and_values",
+              spreadsheetId,
+              ranges: rangesToGet
             });
-            if (getResponse.ok) {
-              const resData = await getResponse.json() as any;
-              if (resData.valueRanges) {
-                resData.valueRanges.forEach((vr: any, index: number) => {
-                  const targetRange = chunk[index];
-                  if (targetRange) {
-                    currentSheetDataMap[targetRange] = vr.values || [];
-                  }
-                });
+            const valuesByRange = hookVals.valuesByRange || {};
+            for (const targetRange of rangesToGet) {
+              currentSheetDataMap[targetRange] = valuesByRange[targetRange] || [];
+            }
+          } else {
+            const chunkSize = 40;
+            for (let i = 0; i < rangesToGet.length; i += chunkSize) {
+              const chunk = rangesToGet.slice(i, i + chunkSize);
+              const queryParams = chunk.map(r => `ranges=${encodeURIComponent(r)}`).join("&");
+              const batchGetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${queryParams}`;
+              const getResponse = await googleFetch(batchGetUrl, {
+                headers: {
+                  "Authorization": `Bearer ${cleanToken}`
+                }
+              });
+              if (getResponse.ok) {
+                const resData = await getResponse.json() as any;
+                if (resData.valueRanges) {
+                  resData.valueRanges.forEach((vr: any, index: number) => {
+                    const targetRange = chunk[index];
+                    if (targetRange) {
+                      currentSheetDataMap[targetRange] = vr.values || [];
+                    }
+                  });
+                }
               }
             }
           }
@@ -2976,6 +3353,12 @@ app.post("/api/sheets/sync", async (req, res) => {
           range,
           values: sheetRows
         });
+        appsScriptUpdates.push({
+          sheetName,
+          startRow: 7,
+          startCol: day * 2 + 1,
+          values: sheetRows
+        });
       }
 
       // Build detailed statistics for multi-day
@@ -3060,31 +3443,41 @@ app.post("/api/sheets/sync", async (req, res) => {
         };
       }
 
-      job.progress = "Đang truyền tải dữ liệu hàng loạt lên máy chủ Google Sheets...";
+      job.progress = useAppsScript
+        ? "Đang truyền tải dữ liệu qua Google Apps Script Webhook..."
+        : "Đang truyền tải dữ liệu hàng loạt lên máy chủ Google Sheets...";
       job.percent = 85;
       activeSyncJobs.set(jobId, { ...job });
 
-      // Gửi yêu cầu lên Google Sheets API
-      const googleApiUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`;
-      
-      const response = await googleFetch(googleApiUrl, {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${cleanToken}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          valueInputOption: "USER_ENTERED",
-          data: dataPayload
-        })
-      });
+      if (useAppsScript) {
+        await callAppsScriptWebhook(cleanAppsScriptUrl, {
+          action: "batch_write",
+          spreadsheetId,
+          updates: appsScriptUpdates
+        });
+      } else {
+        // Gửi yêu cầu lên Google Sheets API
+        const googleApiUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`;
+        
+        const response = await googleFetch(googleApiUrl, {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${cleanToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            valueInputOption: "USER_ENTERED",
+            data: dataPayload
+          })
+        });
 
-      const resultData = await response.json();
+        const resultData = await response.json();
 
-      if (!response.ok) {
-        console.log("[Sheets API Sync Info] Google Sheets API response status not ok:", JSON.stringify(resultData));
-        const errMsg = resultData.error?.message || "Lỗi giao dịch với Google API.";
-        throw new Error(`Không thể cập nhật Google Sheets: ${errMsg}`);
+        if (!response.ok) {
+          console.log("[Sheets API Sync Info] Google Sheets API response status not ok:", JSON.stringify(resultData));
+          const errMsg = resultData.error?.message || "Lỗi giao dịch với Google API.";
+          throw new Error(`Không thể cập nhật Google Sheets: ${errMsg}`);
+        }
       }
 
       job.progress = "Đang ghi nhận nhật ký hệ thống...";
@@ -3154,7 +3547,7 @@ app.post("/api/sheets/sync", async (req, res) => {
 
 // 7. Google Sheets API Pull Endpoint
 app.post("/api/sheets/pull", async (req, res) => {
-  const { month, year, accessToken, spreadsheetUrl, pullAllMonth, date, activeUser, syncType, overwrite } = req.body;
+  const { month, year, accessToken, spreadsheetUrl, apiKey, appsScriptUrl, pullAllMonth, date, activeUser, syncType, overwrite } = req.body;
 
   let activeToken = accessToken || systemSettings.googleAccessToken;
   
@@ -3165,12 +3558,14 @@ app.post("/api/sheets/pull", async (req, res) => {
     activeToken = accessToken;
   }
 
-  if (!activeToken) {
-    return res.status(400).json({ error: "Thiếu Access Token từ Google. Vui lòng kết nối tài khoản." });
+  const cleanToken = String(activeToken || "").trim().replace(/^Bearer\s+/i, "");
+  const cleanApiKey = String(apiKey || systemSettings.googleApiKey || "").trim();
+  const cleanAppsScriptUrl = String(appsScriptUrl || (systemSettings as any).googleAppsScriptUrl || "").trim();
+
+  if (!cleanToken && !cleanApiKey && !cleanAppsScriptUrl) {
+    return res.status(400).json({ error: "Thiếu thông tin kết nối Google Sheets. Vui lòng nhập Google API Key (cho bảng tính công khai), Google Apps Script Webhook, hoặc kết nối tài khoản Google." });
   }
 
-  // Clean and sanitize inputs dynamically to support copy-paste errors
-  const cleanToken = String(activeToken).trim().replace(/^Bearer\s+/i, "");
   const cleanUrl = String(spreadsheetUrl || systemSettings.googleSpreadsheetUrl || "").trim();
 
   // Extract Spreadsheet ID from URL
@@ -3186,59 +3581,93 @@ app.post("/api/sheets/pull", async (req, res) => {
     return res.status(400).json({ error: "Đường dẫn Google Sheets không đúng định dạng." });
   }
 
-  if (!spreadsheetId) {
+  if (!spreadsheetId && !cleanAppsScriptUrl) {
     return res.status(400).json({ error: "Không tìm thấy Spreadsheet ID từ đường dẫn đã cung cấp." });
   }
 
-  // Fetch spreadsheet metadata to check access token AND verify sheet existence
-  const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`;
   let existingSheetTitles: string[] = [];
-  try {
-    const metaResponse = await googleFetch(metaUrl, {
-      headers: {
-        "Authorization": `Bearer ${cleanToken}`
-      }
-    });
+  let useAppsScriptForPull = !cleanToken && !cleanApiKey && !!cleanAppsScriptUrl;
+  let useApiKeyOnly = !cleanToken && !!cleanApiKey;
 
-    if (!metaResponse.ok) {
-      let metaErrData: any = {};
-      try {
-        metaErrData = await metaResponse.json();
-      } catch (e) {
-        metaErrData = { error: { message: `HTTP status text: ${metaResponse.statusText}` } };
-      }
-      console.log("[Sheets API Pull Info] Metadata details fetched or failed:", JSON.stringify(metaErrData));
-      const status = metaResponse.status;
-      if (status === 401) {
-        return res.status(401).json({
-          error: "Mã kết nối Google Access Token đã hết hạn hoặc không hợp lệ (Lỗi 401).\n\nGiải pháp xử lý nhanh:\n1. Cuộn xuống và mở rộng mục 'Cài đặt liên kết (Google Sheets API)' màu đỏ phía dưới.\n2. Thực hiện lấy lại mã 'Access Token' mới qua OAuth Playground (Cách 1) hoặc click nút 'Kết nối Google Account' (Cách 2) để tiếp tục đồng bộ!"
-        });
-      } else if (status === 403) {
-        return res.status(403).json({
-          error: "Tài khoản Google liên kết không có quyền truy cập tài liệu Google Sheets này (Lỗi 403)."
-        });
-      } else if (status === 404) {
-        return res.status(404).json({
-          error: "Không tìm thấy tài liệu Google Sheets này (Lỗi 404). Vui lòng kiểm tra lại chính xác đường dẫn."
-        });
-      } else {
-        const errMsg = metaErrData.error?.message || "Lỗi xác thực hoặc kết nối với Google API.";
-        return res.status(status).json({
-          error: `Không thể kết nối đến Google Sheets: ${errMsg}`
-        });
-      }
-    }
+  if (!useAppsScriptForPull) {
+    const metaUrl = useApiKeyOnly
+      ? `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties&key=${encodeURIComponent(cleanApiKey)}`
+      : `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`;
 
-    let metaData: any = {};
     try {
-      metaData = await metaResponse.json();
-    } catch (e) {
-      return res.status(500).json({ error: "Phản hồi từ Google API không đúng định dạng JSON." });
+      const metaResponse = await googleFetch(metaUrl, useApiKeyOnly ? {} : {
+        headers: {
+          "Authorization": `Bearer ${cleanToken}`
+        }
+      });
+
+      if (!metaResponse.ok) {
+        if ((metaResponse.status === 401 || metaResponse.status === 403) && cleanAppsScriptUrl) {
+          console.log("[Sheets API Pull] Switching to Google Apps Script Webhook fallback...");
+          useAppsScriptForPull = true;
+        } else {
+          let metaErrData: any = {};
+          try {
+            metaErrData = await metaResponse.json();
+          } catch (e) {
+            metaErrData = { error: { message: `HTTP status text: ${metaResponse.statusText}` } };
+          }
+          console.log("[Sheets API Pull Info] Metadata details fetched or failed:", JSON.stringify(metaErrData));
+          const status = metaResponse.status;
+          if (status === 401) {
+            return res.status(401).json({
+              error: "Mã kết nối Google Access Token đã hết hạn hoặc không hợp lệ (Lỗi 401). Bạn có thể nhập Google API Key (cho bảng tính công khai), dán Google Apps Script Webhook, hoặc kết nối lại Google Account."
+            });
+          } else if (status === 403) {
+            return res.status(403).json({
+              error: useApiKeyOnly
+                ? "Google API Key không hợp lệ hoặc bảng tính chưa bật chế độ chia sẻ công khai ('Bất kỳ ai có đường liên kết đều có thể xem')."
+                : "Tài khoản Google liên kết không có quyền truy cập tài liệu Google Sheets này (Lỗi 403)."
+            });
+          } else if (status === 404) {
+            return res.status(404).json({
+              error: "Không tìm thấy tài liệu Google Sheets này (Lỗi 404). Vui lòng kiểm tra lại chính xác đường dẫn."
+            });
+          } else {
+            const errMsg = metaErrData.error?.message || "Lỗi xác thực hoặc kết nối với Google API.";
+            return res.status(status).json({
+              error: `Không thể kết nối đến Google Sheets: ${errMsg}`
+            });
+          }
+        }
+      } else {
+        let metaData: any = {};
+        try {
+          metaData = await metaResponse.json();
+        } catch (e) {
+          return res.status(500).json({ error: "Phản hồi từ Google API không đúng định dạng JSON." });
+        }
+        existingSheetTitles = (metaData.sheets || []).map((s: any) => s.properties?.title || "");
+        if (!systemSettings.googleAccessToken && cleanApiKey) {
+          useApiKeyOnly = true;
+        }
+      }
+    } catch (err: any) {
+      if (cleanAppsScriptUrl) {
+        useAppsScriptForPull = true;
+      } else {
+        console.log("[Sheets Pull Network Info] Exception thrown during pull metadata fetch:", err?.message || err);
+        return res.status(500).json({ error: "Không thể kết nối máy chủ Google API để xác thực quyền truy cập: " + (err.message || "") });
+      }
     }
-    existingSheetTitles = (metaData.sheets || []).map((s: any) => s.properties?.title || "");
-  } catch (err: any) {
-    console.log("[Sheets Pull Network Info] Exception thrown during pull metadata fetch:", err?.message || err);
-    return res.status(500).json({ error: "Không thể kết nối máy chủ Google API để xác thực quyền truy cập: " + (err.message || "") });
+  }
+
+  if (useAppsScriptForPull) {
+    try {
+      const hookMeta = await callAppsScriptWebhook(cleanAppsScriptUrl, {
+        action: "get_sheets_and_values",
+        spreadsheetId,
+        ranges: []
+      });
+      existingSheetTitles = (hookMeta.sheets || []).map((s: any) => s.title || "");
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Không thể kết nối Google Apps Script Webhook." });
+    }
   }
 
   // Determine which dates we want to pull
@@ -3304,6 +3733,7 @@ app.post("/api/sheets/pull", async (req, res) => {
 
   // Build range requests for standard C7:BL40 blocks
   const rangesParams: string[] = [];
+  const rawRangesList: string[] = [];
   const groupKeys = Object.keys(ymGroups);
   const resolvedGroupsMap: { [key: string]: string } = {};
 
@@ -3320,7 +3750,9 @@ app.post("/api/sheets/pull", async (req, res) => {
     }
     
     if (resolvedName) {
-      rangesParams.push(`ranges=${encodeURIComponent(`'${resolvedName}'!C7:BL40`)}`);
+      const rawRange = `'${resolvedName}'!C7:BL40`;
+      rawRangesList.push(rawRange);
+      rangesParams.push(`ranges=${encodeURIComponent(rawRange)}`);
       resolvedGroupsMap[ymKey] = resolvedName;
     }
   }
@@ -3331,29 +3763,48 @@ app.post("/api/sheets/pull", async (req, res) => {
     });
   }
 
-  // Fetch all value ranges in one batchGet call
-  const batchGetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${rangesParams.join("&")}`;
+  // Fetch all value ranges in one batchGet call (or via Apps Script Webhook)
   let valueRanges: any[] = [];
-  try {
-    const valResponse = await googleFetch(batchGetUrl, {
-      headers: {
-        "Authorization": `Bearer ${cleanToken}`
-      }
-    });
-
-    if (!valResponse.ok) {
-      const valErrData = await valResponse.json() as any;
-      console.log("[Sheets API Pull Info] Values read response not ok:", JSON.stringify(valErrData));
-      return res.status(valResponse.status).json({
-        error: `Không thể đọc dữ liệu từ Google Sheets: ${valErrData.error?.message || "Lỗi đọc dữ liệu"}`
+  if (useAppsScriptForPull) {
+    try {
+      const hookVals = await callAppsScriptWebhook(cleanAppsScriptUrl, {
+        action: "get_sheets_and_values",
+        spreadsheetId,
+        ranges: rawRangesList
       });
+      const valuesByRange = hookVals.valuesByRange || {};
+      valueRanges = rawRangesList.map(r => ({
+        range: r,
+        values: valuesByRange[r] || []
+      }));
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || "Lỗi đọc dữ liệu từ Google Apps Script Webhook." });
     }
+  } else {
+    const batchGetUrl = useApiKeyOnly
+      ? `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${rangesParams.join("&")}&key=${encodeURIComponent(cleanApiKey)}`
+      : `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${rangesParams.join("&")}`;
+    try {
+      const valResponse = await googleFetch(batchGetUrl, useApiKeyOnly ? {} : {
+        headers: {
+          "Authorization": `Bearer ${cleanToken}`
+        }
+      });
 
-    const valData = await valResponse.json() as any;
-    valueRanges = valData.valueRanges || [];
-  } catch (err: any) {
-    console.log("[Sheets Pull Network Info] Exception in Sheets value read:", err?.message || err);
-    return res.status(500).json({ error: "Không thể kết nối máy chủ Google API để đọc dữ liệu: " + (err.message || "") });
+      if (!valResponse.ok) {
+        const valErrData = await valResponse.json() as any;
+        console.log("[Sheets API Pull Info] Values read response not ok:", JSON.stringify(valErrData));
+        return res.status(valResponse.status).json({
+          error: `Không thể đọc dữ liệu từ Google Sheets: ${valErrData.error?.message || "Lỗi đọc dữ liệu"}`
+        });
+      }
+
+      const valData = await valResponse.json() as any;
+      valueRanges = valData.valueRanges || [];
+    } catch (err: any) {
+      console.log("[Sheets Pull Network Info] Exception in Sheets value read:", err?.message || err);
+      return res.status(500).json({ error: "Không thể kết nối máy chủ Google API để đọc dữ liệu: " + (err.message || "") });
+    }
   }
 
   // Map of row index to item ID
@@ -3639,6 +4090,47 @@ async function googleFetch(url: string, options: RequestInit = {}): Promise<Resp
   });
 }
 
+async function callAppsScriptWebhook(webhookUrl: string, payload: any): Promise<any> {
+  const cleanWebhook = String(webhookUrl || "").trim();
+  if (!cleanWebhook || !/^https?:\/\//i.test(cleanWebhook)) {
+    throw new Error("Đường dẫn Google Apps Script Webhook không hợp lệ.");
+  }
+
+  const response = await fetch(cleanWebhook, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload),
+    redirect: "follow",
+    signal: AbortSignal.timeout(30000)
+  });
+
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`Google Apps Script trả về lỗi HTTP ${response.status}: ${text.slice(0, 200)}`);
+  }
+
+  if (text.trim().startsWith("<")) {
+    throw new Error(
+      "Google Apps Script Webhook yêu cầu đăng nhập hoặc chưa mở quyền công khai. Vui lòng triển khai lại Apps Script với quyền: Thực thi dưới dạng 'Tôi' (Me) và Ai có quyền truy cập 'Bất kỳ ai' (Anyone)."
+    );
+  }
+
+  let parsed: any;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error("Phản hồi từ Google Apps Script không đúng định dạng JSON.");
+  }
+
+  if (parsed && parsed.ok === false) {
+    throw new Error(parsed.error || "Google Apps Script thực thi thất bại.");
+  }
+
+  return parsed;
+}
+
 async function autoRefreshGoogleTokenIfNeeded(): Promise<void> {
   return gsAutoRefreshGoogleTokenIfNeeded(systemSettings, async (updated) => {
     Object.assign(systemSettings, updated);
@@ -3790,6 +4282,7 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
 
     let token = "";
     const apiKey = settings.googleApiKey || "";
+    const appsScriptUrl = String(settings.googleAppsScriptUrl || "").trim();
     
     if (settings.googleRefreshToken && settings.googleClientId && settings.googleClientSecret) {
       try {
@@ -3814,14 +4307,12 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
       token = settings.googleAccessToken;
     }
 
-    if (!token && !apiKey) {
-      throw new Error("Chưa cấu hình thông tin xác thực Google. Vui lòng thiết lập 'Google API Key' (cho bảng tính Công khai) hoặc điền đầy đủ 'Google Client ID / Client Secret / Refresh Token' (cho bảng tính Riêng tư) trong mục Quản trị hệ thống -> Đồng bộ Google Sheets.");
+    if (!token && !apiKey && !appsScriptUrl) {
+      throw new Error("Chưa cấu hình thông tin xác thực Google. Vui lòng thiết lập 'Google Apps Script Webhook', 'Google API Key' (cho bảng tính Công khai) hoặc thông tin OAuth trong mục Quản trị hệ thống -> Đồng bộ Google Sheets.");
     }
 
-    let metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`;
-    if (apiKey && !token) {
-      metaUrl += `&key=${apiKey}`;
-    }
+    let existingSheetTitles: string[] = [];
+    let useAppsScriptAuto = !token && !apiKey && !!appsScriptUrl;
 
     const headers: any = {};
     if (token) {
@@ -3852,13 +4343,33 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
       headers["Origin"] = "https://baocaogbcls.onrender.com";
     }
 
-    const metaResponse = await googleFetch(metaUrl, { headers });
-    if (!metaResponse.ok) {
-      throw new Error(`Google Sheets Metadata API Error (HTTP ${metaResponse.status}): ${await metaResponse.text()}`);
+    if (!useAppsScriptAuto) {
+      let metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`;
+      if (apiKey && !token) {
+        metaUrl += `&key=${apiKey}`;
+      }
+
+      const metaResponse = await googleFetch(metaUrl, { headers });
+      if (!metaResponse.ok) {
+        if ((metaResponse.status === 401 || metaResponse.status === 403) && appsScriptUrl) {
+          useAppsScriptAuto = true;
+        } else {
+          throw new Error(`Google Sheets Metadata API Error (HTTP ${metaResponse.status}): ${await metaResponse.text()}`);
+        }
+      } else {
+        const metaData = await metaResponse.json() as any;
+        existingSheetTitles = (metaData.sheets || []).map((s: any) => s.properties?.title || "");
+      }
     }
 
-    const metaData = await metaResponse.json() as any;
-    const existingSheetTitles = (metaData.sheets || []).map((s: any) => s.properties?.title || "");
+    if (useAppsScriptAuto) {
+      const hookMeta = await callAppsScriptWebhook(appsScriptUrl, {
+        action: "get_sheets_and_values",
+        spreadsheetId,
+        ranges: []
+      });
+      existingSheetTitles = (hookMeta.sheets || []).map((s: any) => s.title || "");
+    }
 
     const sheetNameNormal = `Tháng ${targetMonth}`;
     const sheetNamePad = `Tháng ${String(targetMonth).padStart(2, "0")}`;
@@ -3871,28 +4382,41 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
     }
 
     if (!resolvedName) {
-      throw new Error(`Không tìm thấy trang tính 'Tháng ${targetMonth}' trong Google Sheets.`);
+      console.log(`[Auto-Sync] Trang tính 'Tháng ${targetMonth}' chưa tồn tại trong Google Sheets cho ngày ${targetDateStr}. Bỏ qua.`);
+      return {
+        success: true,
+        date: targetDateStr,
+        skipped: true,
+        reason: `Trang tính 'Tháng ${targetMonth}' chưa được tạo trên Google Sheets.`
+      };
     }
 
     const range = `'${resolvedName}'!C7:BL40`;
-    let batchGetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?ranges=${encodeURIComponent(range)}`;
-    if (apiKey && !token) {
-      batchGetUrl += `&key=${apiKey}`;
-    }
+    let valueRanges: any[] = [];
+    if (useAppsScriptAuto) {
+      const hookVals = await callAppsScriptWebhook(appsScriptUrl, {
+        action: "get_sheets_and_values",
+        spreadsheetId,
+        ranges: [range]
+      });
+      valueRanges = [{ range, values: (hookVals.valuesByRange && hookVals.valuesByRange[range]) || [] }];
+    } else {
+      let batchGetUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?ranges=${encodeURIComponent(range)}`;
+      if (apiKey && !token) {
+        batchGetUrl += `&key=${apiKey}`;
+      }
 
-    const valResponse = await googleFetch(batchGetUrl, { headers });
-    if (!valResponse.ok) {
-      throw new Error(`Google Sheets Values API Error (HTTP ${valResponse.status}): ${await valResponse.text()}`);
-    }
+      const valResponse = await googleFetch(batchGetUrl, { headers });
+      if (!valResponse.ok) {
+        throw new Error(`Google Sheets Values API Error (HTTP ${valResponse.status}): ${await valResponse.text()}`);
+      }
 
-    const valData = await valResponse.json() as any;
-    const valueRanges = valData.valueRanges || [];
+      const valData = await valResponse.json() as any;
+      valueRanges = valData.valueRanges || [];
+    }
     const valRange = valueRanges[0];
-    if (!valRange || !valRange.values) {
-      throw new Error(`Trang tính rỗng hoặc không có dữ liệu cho dải ô tháng ${targetMonth}.`);
-    }
-
-    const rawRows = valRange.values;
+    
+    const rawRows = (valRange && valRange.values) ? valRange.values : [];
     const colBhIdx = (targetDay - 1) * 2;
     const colNdIdx = (targetDay - 1) * 2 + 1;
 
@@ -3957,7 +4481,18 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
       });
     });
 
+    const hasData = parsedItems.some(it => (it.bh || 0) > 0 || (it.nd || 0) > 0);
     const existingIdx = reports.findIndex(r => r.date === targetDateStr);
+    
+    if (!hasData && existingIdx === -1) {
+      console.log(`[Auto-Sync] Bảng tính Google Sheets chưa phát sinh số liệu cho ngày ${targetDateStr}. Bỏ qua.`);
+      return {
+        success: true,
+        date: targetDateStr,
+        empty: true,
+        reason: `Bảng tính Google Sheets chưa phát sinh số liệu cho ngày ${targetDateStr}.`
+      };
+    }
     let finalReport: any = null;
     let apiResult: any = null;
 

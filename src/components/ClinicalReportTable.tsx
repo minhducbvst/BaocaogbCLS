@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { DailyReport, ReportItem, User, CategoryKey } from '../types';
 import { CATEGORIES, USERS } from '../data';
-import { Save, CheckCircle, FilePenLine, Lock, ShieldAlert, Calendar, Eye, Database, Printer, FileDown, UploadCloud, DownloadCloud, RefreshCw, Settings, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
+import { Save, CheckCircle, FilePenLine, Lock, ShieldAlert, Calendar, Eye, Database, Printer, FileDown, UploadCloud, DownloadCloud, RefreshCw, Settings, ChevronLeft, ChevronRight, ChevronDown, Trash2 } from 'lucide-react';
 import { formatDateToDDMMYYYY, shiftDateString } from '../utils/date';
+import { getUserDepartmentCategory, resolveDepartmentHeadByCategory } from '../utils/department';
 import * as XLSX from 'xlsx';
 import { useGoogleSheetsSync } from '../hooks/useGoogleSheetsSync';
 import { GoogleSheetsSyncModal } from './clinical-report/GoogleSheetsSyncModal';
@@ -13,6 +14,7 @@ interface ClinicalReportTableProps {
   activeDate: string;
   setActiveDate: (date: string) => void;
   currentUser: User;
+  initialDepartmentCategory?: CategoryKey | 'all';
   onSaveReport: (report: DailyReport) => Promise<void>;
   onApproveReport: (date: string) => Promise<void>;
   onBulkSaveReports?: (imported: DailyReport[]) => Promise<void>;
@@ -20,6 +22,9 @@ interface ClinicalReportTableProps {
   onRefreshData?: () => Promise<void>;
   onDeleteReport?: (date: string) => Promise<void>;
   systemSettings?: any;
+  onEditingChange?: (isEditing: boolean) => void;
+  departments?: any[];
+  users?: User[];
 }
 
 export default function ClinicalReportTable({
@@ -27,19 +32,33 @@ export default function ClinicalReportTable({
   activeDate,
   setActiveDate,
   currentUser,
+  initialDepartmentCategory,
   onSaveReport,
   onApproveReport,
   onBulkSaveReports,
   procedures,
   onRefreshData,
   onDeleteReport,
-  systemSettings
+  systemSettings,
+  onEditingChange,
+  departments = [],
+  users = USERS
 }: ClinicalReportTableProps) {
   // Find or initialize report for the active date
   const [currentReport, setCurrentReport] = useState<DailyReport | null>(null);
   const [isEditing, setIsEditing] = useState(false);
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [prevActiveDate, setPrevActiveDate] = useState(activeDate);
+  const actorDisplayName = currentUser.name?.trim() || currentUser.departmentName;
+
+  useEffect(() => {
+    onEditingChange?.(isEditing);
+  }, [isEditing, onEditingChange]);
+
+  useEffect(() => {
+    return () => onEditingChange?.(false);
+  }, [onEditingChange]);
 
   // Google Sheets integration state and logic via custom hook
   const sheetsSync = useGoogleSheetsSync(systemSettings, currentUser, activeDate, onRefreshData);
@@ -62,6 +81,8 @@ export default function ClinicalReportTable({
     setConfirmSheetPull,
     isGoogleConnected,
     hasAutoRefresh,
+    hasApiKey,
+    hasAppsScriptWebhook,
     handleOAuthConnect,
     handleSyncToSheets,
     proceedSyncToSheets,
@@ -74,6 +95,7 @@ export default function ClinicalReportTable({
 
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [isDeletingReport, setIsDeletingReport] = useState(false);
+  const [isSaveConfirmOpen, setIsSaveConfirmOpen] = useState(false);
 
   useEffect(() => {
     // Check if we have been instructed to open sheets modal
@@ -105,11 +127,12 @@ export default function ClinicalReportTable({
         
         const reportToSave = {
           ...currentReport,
-          submittedBy: currentUser.name,
+          submittedBy: actorDisplayName,
           status: 'draft' as any,
         };
         await onSaveReport(reportToSave);
         setIsDraftSavingActive(true);
+        setHasUnsavedEdits(false);
       } else {
         // 2. Revert to checkpoint, save reverted data, and clear checkpoint
         if (draftSavedCheckpoint) {
@@ -117,7 +140,7 @@ export default function ClinicalReportTable({
           const revertedReport = {
             ...currentReport,
             items: revertedItems,
-            submittedBy: currentUser.name,
+            submittedBy: actorDisplayName,
             status: 'draft' as any,
           };
           
@@ -129,6 +152,7 @@ export default function ClinicalReportTable({
         }
         setIsDraftSavingActive(false);
         setDraftSavedCheckpoint(null);
+        setHasUnsavedEdits(false);
       }
     } catch (err) {
       console.error("Lỗi xử lý nháp:", err);
@@ -215,26 +239,13 @@ export default function ClinicalReportTable({
   };
 
   const getUserCategory = (user: typeof currentUser): CategoryKey | null => {
-    if (user.role === 'admin' || user.role === 'truongKhoa') return null;
-    
-    // Check if role is directly one of the active categories
-    const role = user.role;
-    if (role === 'sieuAm' || role === 'noiSoi' || role === 'xQuang' || role === 'dienTimLHN' || role === 'xetNghiem') {
-      return role as CategoryKey;
-    }
-    
-    // Fallback to mapping based on department name
-    const dept = (user.departmentName || '').toLowerCase();
-    if (dept.includes('siêu âm')) return 'sieuAm';
-    if (dept.includes('nội soi')) return 'noiSoi';
-    if (dept.includes('x-quang') || dept.includes('x quang')) return 'xQuang';
-    if (dept.includes('điện tim')) return 'dienTimLHN';
-    if (dept.includes('xét nghiệm')) return 'xetNghiem';
-    
-    return null;
+    return getUserDepartmentCategory(user);
   };
 
   const [selectedCategory, setSelectedCategory] = useState<CategoryKey | 'all'>(() => {
+    if (initialDepartmentCategory) {
+      return initialDepartmentCategory;
+    }
     const userCat = getUserCategory(currentUser);
     if (userCat) {
       return userCat;
@@ -242,26 +253,32 @@ export default function ClinicalReportTable({
     return 'all';
   });
 
-  // Keep selected tab in sync if user changes
+  // Keep selected tab in sync if user or logged-in department changes
   useEffect(() => {
+    if (initialDepartmentCategory) {
+      setSelectedCategory(initialDepartmentCategory);
+      return;
+    }
     const userCat = getUserCategory(currentUser);
     if (userCat) {
       setSelectedCategory(userCat);
-    } else if (currentUser.role === 'admin' || currentUser.role === 'truongKhoa') {
+    } else {
       setSelectedCategory('all');
     }
-  }, [currentUser]);
+  }, [currentUser.id, currentUser.role, currentUser.departmentName, initialDepartmentCategory]);
 
   useEffect(() => {
     const dateSwitched = activeDate !== prevActiveDate;
     if (dateSwitched) {
       setPrevActiveDate(activeDate);
       setIsEditing(false);
+      setHasUnsavedEdits(false);
+      setIsSaveConfirmOpen(false);
       setIsDraftSavingActive(false);
       setDraftSavedCheckpoint(null);
     }
 
-    if (!isEditing || dateSwitched) {
+    if ((!isEditing && !hasUnsavedEdits) || dateSwitched) {
       const existingReport = reports.find(r => r.date === activeDate);
       if (existingReport) {
         // Create a deep copy and merge with active procedures to reflect additions/deletions seamlessly
@@ -282,13 +299,66 @@ export default function ClinicalReportTable({
         setCurrentReport({
           date: activeDate,
           status: 'draft',
-          submittedBy: currentUser.name,
+          submittedBy: actorDisplayName,
           submittedAt: '',
           items: procedures.map(p => ({ ...p, bh: 0, nd: 0 }))
         });
       }
     }
-  }, [activeDate, reports, currentUser, isEditing, prevActiveDate, procedures]);
+  }, [activeDate, reports, currentUser, isEditing, hasUnsavedEdits, prevActiveDate, procedures]);
+
+  const savedReportForActiveDate = useMemo(
+    () => reports.find(r => r.date === activeDate),
+    [reports, activeDate]
+  );
+
+  const hasSavedDataForCategory = (category: CategoryKey): boolean => {
+    if (!savedReportForActiveDate) return false;
+    return savedReportForActiveDate.items.some(
+      it => it.category === category && ((Number(it.bh) || 0) + (Number(it.nd) || 0) > 0)
+    );
+  };
+
+  const hasExistingDataForDate = useMemo(() => {
+    if (!savedReportForActiveDate) return false;
+    return (
+      savedReportForActiveDate.status === 'approved' ||
+      savedReportForActiveDate.status === 'submitted' ||
+      savedReportForActiveDate.items.some(it => (Number(it.bh) || 0) + (Number(it.nd) || 0) > 0)
+    );
+  }, [savedReportForActiveDate]);
+
+  const canUserEditReport =
+    currentUser.role === 'admin' ||
+    currentUser.role === 'truongKhoa' ||
+    getUserCategory(currentUser) !== null;
+
+  const filteredCategories = selectedCategory === 'all'
+    ? CATEGORIES
+    : CATEGORIES.filter(c => c.key === selectedCategory);
+
+  const changedReportItems = useMemo(() => {
+    if (!currentReport || !savedReportForActiveDate) return [];
+    return currentReport.items
+      .map(item => {
+        const oldItem = savedReportForActiveDate.items.find(it => it.id === item.id);
+        const oldBh = Number(oldItem?.bh) || 0;
+        const oldNd = Number(oldItem?.nd) || 0;
+        const newBh = Number(item.bh) || 0;
+        const newNd = Number(item.nd) || 0;
+        if (oldBh === newBh && oldNd === newNd) return null;
+        return {
+          id: item.id,
+          name: item.name,
+          category: item.category,
+          oldBh,
+          oldNd,
+          newBh,
+          newNd,
+        };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  }, [currentReport, savedReportForActiveDate]);
 
   if (!currentReport) return null;
 
@@ -322,6 +392,21 @@ export default function ClinicalReportTable({
     return userCat === category;
   };
 
+  const hasDirectlyEditableVisibleCategory = filteredCategories.some(
+    c => hasPermissionForCategory(c.key) && !hasSavedDataForCategory(c.key)
+  );
+  const hasSavedVisibleCategory = filteredCategories.some(
+    c => hasPermissionForCategory(c.key) && hasSavedDataForCategory(c.key)
+  );
+
+  const handleDiscardEdits = () => {
+    setIsEditing(false);
+    setHasUnsavedEdits(false);
+    setIsSaveConfirmOpen(false);
+    setIsDraftSavingActive(false);
+    setDraftSavedCheckpoint(null);
+  };
+
   // Handles input revisions
   const handleInputChange = (itemId: string, type: 'bh' | 'nd', val: string) => {
     if (!currentReport) return;
@@ -337,6 +422,7 @@ export default function ClinicalReportTable({
       return item;
     });
 
+    setHasUnsavedEdits(true);
     setCurrentReport({
       ...currentReport,
       items: updatedItems
@@ -350,16 +436,28 @@ export default function ClinicalReportTable({
     try {
       const reportToSave = {
         ...currentReport,
-        submittedBy: currentUser.name,
+        submittedBy: actorDisplayName,
         status: (currentUser.role === 'admin' || currentUser.role === 'truongKhoa') ? 'approved' : 'submitted' as any,
-        approvedBy: (currentUser.role === 'admin' || currentUser.role === 'truongKhoa') ? currentUser.name : undefined
+        approvedBy: (currentUser.role === 'admin' || currentUser.role === 'truongKhoa') ? actorDisplayName : undefined
       };
       await onSaveReport(reportToSave);
+      setIsSaveConfirmOpen(false);
       setIsEditing(false);
+      setHasUnsavedEdits(false);
     } catch (err) {
       console.error(err);
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleRequestSave = () => {
+    if (!currentReport) return;
+    const modifiedSavedCategory = changedReportItems.some(it => hasSavedDataForCategory(it.category));
+    if (modifiedSavedCategory || (isEditing && hasSavedVisibleCategory)) {
+      setIsSaveConfirmOpen(true);
+    } else {
+      void handleSave();
     }
   };
 
@@ -656,9 +754,9 @@ export default function ClinicalReportTable({
           return {
             date: d,
             status: 'approved',
-            submittedBy: currentUser.name,
+            submittedBy: actorDisplayName,
             submittedAt: new Date().toISOString(),
-            approvedBy: currentUser.name,
+            approvedBy: actorDisplayName,
             items: itemsList
           };
         });
@@ -824,12 +922,13 @@ export default function ClinicalReportTable({
     CATEGORIES.forEach(category => {
       const catTotals = calculateCategoryTotalsForItems(category.key);
       const catItems = items.filter(item => item.category === category.key);
+      const designatedHead = resolveDepartmentHeadByCategory(category.key, departments, users);
 
       rowsHtml += `
         <tr class="category-row">
           <td style="text-align: left; background-color: #f8fafc; font-weight: bold; padding: 8px 10px; border: 1px solid #000000;">◆ ${category.name}</td>
           <td colspan="3" style="text-align: left; background-color: #f8fafc; font-style: italic; color: #475569; padding: 8px 10px; border: 1px solid #000000;">
-            Bác sĩ phụ trách: ${USERS.find(u => u.role === category.key)?.name || "Bác sĩ khoa"}
+            ${designatedHead ? `Phụ trách: ${designatedHead}` : ''}
           </td>
         </tr>
       `;
@@ -1135,7 +1234,7 @@ export default function ClinicalReportTable({
 
     <!-- Administrative metadata -->
     <div class="meta-info">
-        <p style="margin: 3px 0;"><strong>Yêu cầu bởi:</strong> ${currentUser.name}</p>
+        <p style="margin: 3px 0;"><strong>Yêu cầu bởi:</strong> ${actorDisplayName}</p>
         <p style="margin: 3px 0;"><strong>Hình thức báo cáo:</strong> Báo cáo số liệu giao ban ${isRange ? 'tổng hợp định kỳ' : 'chuyển ca trực hằng ngày'}</p>
         <p style="margin: 3px 0;"><strong>Trạng thái phê chuẩn:</strong> Chữ ký điện tử nội bộ bệnh viện</p>
     </div>
@@ -1161,7 +1260,7 @@ export default function ClinicalReportTable({
             <td>
                 <div class="signature-title">NGƯỜI LẬP BIỂU</div>
                 <div style="font-size: 9pt; font-style: italic; color: #555555; margin-top: -5px; margin-bottom: 25px;">(Ký và ghi rõ họ tên)</div>
-                <div class="signature-name" style="margin-top: 60px;">${currentUser.name}</div>
+                <div class="signature-name" style="margin-top: 60px;">${currentUser.name || ''}</div>
             </td>
             <td>
                 <div class="signature-title">TRƯỞNG KHOA CẬN LÂM SÀNG</div>
@@ -1234,10 +1333,6 @@ export default function ClinicalReportTable({
 
   const grandTotals = calculateGrandTotals();
 
-  const filteredCategories = selectedCategory === 'all'
-    ? CATEGORIES
-    : CATEGORIES.filter(c => c.key === selectedCategory);
-
   // Status Badge Class Selector
   const getStatusBadge = () => {
     switch (currentReport.status) {
@@ -1296,61 +1391,63 @@ export default function ClinicalReportTable({
   };
 
   return (
-    <div className="bg-white rounded-lg border border-slate-205 shadow-xs overflow-hidden space-y-4 p-4 transition-all">
-      {/* Department Selector for high productivity data declaration layout - Render only if admin or truongKhoa */}
+    <div className="bg-white rounded-lg border border-slate-205 shadow-xs overflow-hidden space-y-4 p-3 sm:p-4 transition-all">
+      {/* Department Selector Dropdown - Render only if admin or truongKhoa */}
       {(currentUser.role === 'admin' || currentUser.role === 'truongKhoa') && (
-        <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 space-y-2.5 shadow-2xs">
-          <label className="text-[10px] font-black uppercase text-slate-500 tracking-wider block" id="label-dept-selector">
+        <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 sm:p-4 space-y-2 shadow-2xs">
+          <label
+            htmlFor="select-dept-category"
+            className="text-[10px] font-black uppercase text-slate-500 tracking-wider block"
+            id="label-dept-selector"
+          >
             Chọn Phòng ban / Chuyên khoa kê khai số liệu:
           </label>
-          <div className="flex flex-wrap gap-2">
-            {CATEGORIES.map((category) => {
-              const isSelected = selectedCategory === category.key;
-              return (
-                <button
-                  key={category.key}
-                  type="button"
-                  onClick={() => setSelectedCategory(category.key)}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition cursor-pointer select-none flex items-center gap-2 ${
-                    isSelected
-                      ? 'bg-indigo-600 border-indigo-650 text-white shadow-sm font-heavy'
-                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                  id={`btn-dept-${category.key}`}
-                >
-                  <span className={`w-2 h-2 rounded-full ${isSelected ? 'bg-indigo-200' : category.color.split(' ')[0]}`} />
-                  {isSelected ? <strong>{category.name}</strong> : category.name}
-                </button>
-              );
-            })}
-            
-            <button
-              type="button"
-              onClick={() => setSelectedCategory('all')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold border transition cursor-pointer select-none flex items-center gap-2 ${
-                selectedCategory === 'all'
-                  ? 'bg-slate-900 border-slate-950 text-white shadow-sm'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+          <div className="relative sm:max-w-sm">
+            <span
+              className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full ${
+                selectedCategory === 'sieuAm'
+                  ? 'bg-amber-400'
+                  : selectedCategory === 'noiSoi'
+                    ? 'bg-emerald-400'
+                    : selectedCategory === 'xQuang'
+                      ? 'bg-indigo-500'
+                      : selectedCategory === 'dienTimLHN'
+                        ? 'bg-purple-500'
+                        : selectedCategory === 'xetNghiem'
+                          ? 'bg-cyan-500'
+                          : 'bg-slate-800'
               }`}
-              id="btn-dept-all"
+            />
+            <select
+              id="select-dept-category"
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value as CategoryKey | 'all')}
+              className="w-full appearance-none rounded-xl border border-slate-200 bg-white pl-8 pr-10 py-2.5 min-h-[44px] text-xs sm:text-sm font-bold text-slate-800 shadow-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition cursor-pointer"
             >
-              <Database className="w-3.5 h-3.5" />
-              Tất cả phòng ban
-            </button>
+              {CATEGORIES.map((category) => (
+                <option key={category.key} value={category.key}>
+                  {category.name}
+                </option>
+              ))}
+              <option value="all">Tất cả phòng ban</option>
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
           </div>
         </div>
       )}
 
       {/* Date, status, and Excel import bar on the same line */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-150">
-        <div className="flex items-center gap-2">
-          <Calendar className="w-4 h-4 text-indigo-605" />
-          <span className="text-xs font-extrabold text-slate-800">Chọn ngày giao ban:</span>
-          <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <Calendar className="w-4 h-4 text-indigo-605" />
+            <span className="text-xs font-extrabold text-slate-800">Chọn ngày giao ban:</span>
+          </div>
+          <div className="flex items-center gap-1.5 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setActiveDate(shiftDateString(activeDate, -1))}
-              className="inline-flex items-center justify-center p-1.5 rounded-md border border-slate-205 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-600 hover:text-indigo-600 transition shadow-xs cursor-pointer select-none h-7 w-7"
+              className="inline-flex items-center justify-center p-1.5 rounded-md border border-slate-205 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-600 hover:text-indigo-600 transition shadow-xs cursor-pointer select-none h-10 w-10 sm:h-7 sm:w-7 shrink-0"
               title="Quay lại ngày trước"
               id="btn-prev-day"
             >
@@ -1360,13 +1457,13 @@ export default function ClinicalReportTable({
               type="date"
               value={activeDate}
               onChange={(e) => setActiveDate(e.target.value)}
-              className="border border-slate-205 rounded-md px-2 py-1 h-7 text-xs text-slate-800 font-bold focus:outline-none focus:ring-1 focus:ring-indigo-550 cursor-pointer bg-slate-50 hover:bg-slate-100/50 transition"
+              className="flex-1 sm:flex-initial border border-slate-205 rounded-md px-2.5 py-1 h-10 sm:h-7 text-xs text-slate-800 font-bold focus:outline-none focus:ring-1 focus:ring-indigo-550 cursor-pointer bg-slate-50 hover:bg-slate-100/50 transition"
               id="input-active-date"
             />
             <button
               type="button"
               onClick={() => setActiveDate(shiftDateString(activeDate, 1))}
-              className="inline-flex items-center justify-center p-1.5 rounded-md border border-slate-205 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-600 hover:text-indigo-600 transition shadow-xs cursor-pointer select-none h-7 w-7"
+              className="inline-flex items-center justify-center p-1.5 rounded-md border border-slate-205 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-600 hover:text-indigo-600 transition shadow-xs cursor-pointer select-none h-10 w-10 sm:h-7 sm:w-7 shrink-0"
               title="Chuyển sang ngày kế tiếp"
               id="btn-next-day"
             >
@@ -1375,9 +1472,33 @@ export default function ClinicalReportTable({
           </div>
         </div>
 
-        {/* Report state "Bản nháp", "Nhập Excel" and "Đồng bộ Google" on the same line */}
+        {/* Report state "Bản nháp", compact "Về hôm nay", "Nhập Excel" and "Đồng bộ Google" */}
         <div className="flex flex-wrap items-center gap-2 md:self-end">
-          {getStatusBadge()}
+          <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
+            {getStatusBadge()}
+            {(() => {
+              const now = new Date();
+              const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+              const isToday = activeDate === todayStr;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setActiveDate(todayStr)}
+                  disabled={isToday}
+                  id="btn-jump-today"
+                  title={isToday ? `Đang xem hôm nay (${formatDateToDDMMYYYY(todayStr)})` : `Chuyển đến hôm nay (${formatDateToDDMMYYYY(todayStr)})`}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition select-none whitespace-nowrap shrink-0 ${
+                    isToday
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-default'
+                      : 'bg-sky-50 hover:bg-sky-100 active:scale-95 border-sky-200 text-sky-700 cursor-pointer shadow-2xs'
+                  }`}
+                >
+                  <Calendar className="w-3 h-3 shrink-0" />
+                  {isToday ? 'Hôm nay' : 'Về hôm nay'}
+                </button>
+              );
+            })()}
+          </div>
           
           {currentUser.role === 'admin' && (
             <>
@@ -1389,7 +1510,7 @@ export default function ClinicalReportTable({
                   setParsedReports([]);
                   setIsExcelImportModalOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
+                className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
               >
                 <UploadCloud className="w-3.5 h-3.5" />
                 Nhập Excel 📂
@@ -1401,7 +1522,7 @@ export default function ClinicalReportTable({
                   setSheetsSyncMessage(null);
                   setIsGoogleSyncModalOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
+                className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
               >
                 <svg className="w-3.5 h-3.5 text-indigo-150" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
@@ -1416,7 +1537,7 @@ export default function ClinicalReportTable({
                 type="button"
                 onClick={() => setIsDeleteConfirmOpen(true)}
                 disabled={!reports.some(r => r.date === activeDate)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
+                className="inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 min-h-[38px] sm:min-h-0 rounded-md bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
                 id="btn-delete-report"
                 title="Xóa dữ liệu báo cáo của ngày này"
               >
@@ -1439,6 +1560,8 @@ export default function ClinicalReportTable({
         googleAccessToken={googleAccessToken}
         isGoogleConnected={isGoogleConnected}
         hasAutoRefresh={hasAutoRefresh}
+        hasApiKey={hasApiKey}
+        hasAppsScriptWebhook={hasAppsScriptWebhook}
         isSyncingSheets={isSyncingSheets}
         isPullingSheets={isPullingSheets}
         sheetsSyncMessage={sheetsSyncMessage}
@@ -1452,54 +1575,85 @@ export default function ClinicalReportTable({
         setActiveDate={setActiveDate}
       />
 
-      {/* Primary Data Input Button / Edit Actions placed on a line below */}
-      {(currentReport.status !== 'approved' || currentUser.role === 'admin') && (
-        <div className={`flex flex-col sm:flex-row sm:items-center gap-3 pt-1 w-full pb-2 ${isEditing ? 'justify-end' : 'justify-center'}`}>
+      {/* Primary Data Input / Edit Actions placed on a line below */}
+      {canUserEditReport && (
+        <div
+          className={`flex flex-col sm:flex-row sm:items-center gap-2.5 pt-1 w-full pb-2 ${
+            isEditing || hasDirectlyEditableVisibleCategory ? 'justify-end' : 'justify-center'
+          }`}
+        >
           {!isEditing ? (
-            <button
-              type="button"
-              onClick={() => setIsEditing(true)}
-              className="inline-flex items-center justify-center gap-2.5 px-8 py-3.5 rounded-xl text-white font-black text-xs md:text-sm transition-all duration-300 transform hover:scale-[1.04] active:scale-98 cursor-pointer bg-gradient-to-r from-indigo-600 via-indigo-750 to-violet-700 hover:from-indigo-500 hover:to-violet-650 animate-pulse-subtle shadow-lg w-full sm:w-auto"
-              style={{
-                boxShadow: '0 10px 25px -5px rgba(79, 70, 229, 0.5), 0 8px 16px -6px rgba(124, 58, 237, 0.4)'
-              }}
-            >
-              <FilePenLine className="w-4 h-4 text-white shrink-0 animate-bounce" />
-              {currentReport.status === 'approved' 
-                ? `Hiệu chỉnh số liệu đã DUYỆT ngày ${formatDateToDDMMYYYY(activeDate)} (Quyền Admin) 🛠️` 
-                : `Nhập số liệu chuyên môn ngày ${formatDateToDDMMYYYY(activeDate)}`}
-            </button>
+            <>
+              {hasSavedVisibleCategory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSaveConfirmOpen(false);
+                    setIsEditing(true);
+                  }}
+                  className={`inline-flex items-center justify-center gap-2.5 px-6 sm:px-8 py-3.5 min-h-[46px] rounded-xl text-white font-black text-xs md:text-sm transition-all duration-300 transform hover:scale-[1.03] active:scale-98 cursor-pointer shadow-lg w-full sm:w-auto bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-500`}
+                  style={{
+                    boxShadow: '0 10px 24px -5px rgba(245, 158, 11, 0.45), 0 8px 16px -6px rgba(234, 88, 12, 0.35)'
+                  }}
+                  id="btn-edit-or-enter-report"
+                >
+                  <FilePenLine className="w-4 h-4 text-white shrink-0" />
+                  {`Chỉnh sửa số liệu ngày ${formatDateToDDMMYYYY(activeDate)}`}
+                </button>
+              )}
+
+              {hasDirectlyEditableVisibleCategory && (
+                <div className="flex items-center gap-2 flex-wrap justify-end w-full sm:w-auto">
+                  {hasUnsavedEdits && (
+                    <button
+                      type="button"
+                      onClick={handleDiscardEdits}
+                      disabled={isSaving}
+                      className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 px-4 py-2.5 sm:py-1.5 min-h-[44px] sm:min-h-0 rounded-lg sm:rounded-md border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 text-xs font-bold transition cursor-pointer"
+                    >
+                      Hoàn tác
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleRequestSave}
+                    disabled={isSaving}
+                    id="btn-save-direct-report"
+                    className="flex-[2] sm:flex-initial inline-flex items-center justify-center gap-1.5 px-5 py-2.5 sm:py-2 min-h-[44px] sm:min-h-0 rounded-xl sm:rounded-lg bg-indigo-600 hover:bg-indigo-750 text-white font-extrabold text-xs transition disabled:opacity-50 shadow-sm cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    {isSaving ? 'Đang lưu...' : 'Gửi báo cáo số liệu'}
+                  </button>
+                </div>
+              )}
+            </>
           ) : (
             <div className="flex items-center gap-2 flex-wrap justify-end w-full sm:w-auto">
               <button
                 type="button"
-                onClick={() => {
-                  setIsEditing(false);
-                  setIsDraftSavingActive(false);
-                  setDraftSavedCheckpoint(null);
-                }}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 text-xs font-bold transition cursor-pointer"
+                onClick={handleDiscardEdits}
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1 px-4 py-2.5 sm:py-1.5 min-h-[44px] sm:min-h-0 rounded-lg sm:rounded-md border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 text-xs font-bold transition cursor-pointer"
               >
                 Hủy bỏ
               </button>
               <button
                 type="button"
-                onClick={handleSave}
+                onClick={handleRequestSave}
                 disabled={isSaving}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-750 text-white font-extrabold text-xs transition disabled:opacity-50 shadow-xs cursor-pointer"
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-1.5 min-h-[44px] sm:min-h-0 rounded-lg sm:rounded-md bg-indigo-600 hover:bg-indigo-750 text-white font-extrabold text-xs transition disabled:opacity-50 shadow-xs cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
-                {isSaving ? 'Đang lưu...' : 'Gửi báo cáo số liệu'}
+                {isSaving ? 'Đang lưu...' : hasSavedVisibleCategory ? 'Lưu thay đổi' : 'Gửi báo cáo số liệu'}
               </button>
             </div>
           )}
 
-          {(currentUser.role === 'admin' || currentUser.role === 'truongKhoa') && currentReport.status === 'submitted' && (
+          {(currentUser.role === 'admin' || currentUser.role === 'truongKhoa') && currentReport.status === 'submitted' && !isEditing && (
             <button
               type="button"
               onClick={handleApprove}
               disabled={isSaving}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition duration-150 disabled:opacity-50 shadow-xs cursor-pointer w-full sm:w-auto"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-1.5 min-h-[44px] sm:min-h-0 rounded-lg sm:rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition duration-150 disabled:opacity-50 shadow-xs cursor-pointer w-full sm:w-auto"
             >
               <CheckCircle className="w-3.5 h-3.5" />
               Duyệt số liệu
@@ -1509,26 +1663,200 @@ export default function ClinicalReportTable({
       )}
 
       {/* Editing rules alerting banner */}
-      {isEditing && currentUser.role !== 'admin' && currentUser.role !== 'truongKhoa' && (
+      {(isEditing || hasDirectlyEditableVisibleCategory) && currentUser.role !== 'admin' && currentUser.role !== 'truongKhoa' && (
         <div className="bg-amber-50/50 border border-amber-200/60 text-amber-900 px-3 py-2 rounded-md text-[11px] leading-relaxed flex items-center gap-2 shadow-inner">
-          <ShieldAlert className="w-4 h-4 text-amber-655 flex-shrink-0 animate-bounce" />
+          <ShieldAlert className="w-4 h-4 text-amber-655 flex-shrink-0" />
           <p>
-            Tài khoản phụ trách: <strong>{currentUser.name}</strong>. Phân quyền chặt chẽ: Bạn chỉ được ghi nhận số liệu phòng <strong>{currentUser.departmentName}</strong>. Khóa nhập liệu các khoa phòng khác <Lock className="w-3 h-3 inline-block" />.
+            {currentUser.name?.trim() ? (
+              <>Tài khoản phụ trách: <strong>{currentUser.name}</strong>. </>
+            ) : null}
+            Bạn được phép nhập và chỉnh sửa số liệu phòng <strong>{currentUser.departmentName}</strong>{isEditing && hasSavedVisibleCategory ? ' (sẽ yêu cầu xác nhận khi lưu)' : ''}. Khóa nhập liệu các phòng khác <Lock className="w-3 h-3 inline-block" />.
           </p>
         </div>
       )}
 
-      {isEditing && currentUser.role === 'admin' && currentReport.status === 'approved' && (
-        <div className="bg-rose-50 border border-rose-200/80 text-rose-955 px-3.5 py-2.5 rounded-lg text-[11px] leading-relaxed flex items-center gap-2.5 shadow-xs">
-          <ShieldAlert className="w-4 h-4 text-rose-600 flex-shrink-0 animate-bounce" />
+      {isEditing && hasSavedVisibleCategory && (currentUser.role === 'admin' || currentUser.role === 'truongKhoa' || currentReport.status === 'approved') && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-950 px-3.5 py-2.5 rounded-lg text-[11px] leading-relaxed flex items-center gap-2.5 shadow-xs">
+          <ShieldAlert className="w-4 h-4 text-amber-600 flex-shrink-0" />
           <p>
-            🚨 <strong>Quyền hạn đặc biệt:</strong> Bạn đang thao tác chỉnh sửa dữ liệu của báo cáo <strong>Đã duyệt y chính thức</strong> dưới danh nghĩa <strong>Quản trị viên (Admin)</strong>. Hệ thống sẽ cập nhật trạng thái báo cáo và lưu vết thông tin kiểm toán hoạt động đầy đủ.
+            <strong>Chế độ chỉnh sửa số liệu ngày {formatDateToDDMMYYYY(activeDate)}:</strong> Ngày này đã có dữ liệu{currentReport.status === 'approved' ? ' (Đã phê duyệt chính thức)' : ''}. Sau khi thay đổi, vui lòng nhấn <strong>Lưu thay đổi</strong> để xem lại và xác nhận lưu.
           </p>
         </div>
       )}
 
-      {/* Spreadsheets lookalike report table - Soft neutral borders and balanced contrast */}
-      <div className="overflow-x-auto rounded-2xl border-2 border-slate-300 dark:border-slate-700 shadow-sm bg-white dark:bg-slate-950 transition-all duration-300">
+      {/* Mobile Card/List Input View */}
+      <div className="md:hidden space-y-4">
+        {filteredCategories.map(category => {
+          const catTotals = calculateCategoryTotals(category.key);
+          const hasCatPermission = hasPermissionForCategory(category.key);
+          const canEditCat = hasCatPermission && (isEditing || !hasSavedDataForCategory(category.key));
+          const catItems = currentReport.items.filter(item => item.category === category.key);
+          const doctorName = resolveDepartmentHeadByCategory(category.key, departments, users);
+
+          return (
+            <div key={`mobile-cat-${category.key}`} className="space-y-2.5">
+              {/* Category Header Card */}
+              <div className="bg-slate-900 text-white rounded-xl p-3 shadow-xs space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-xs font-black uppercase tracking-wider flex items-center gap-2">
+                      <span className="w-1.5 h-4 rounded bg-indigo-400 shrink-0" />
+                      <span className="truncate">{category.name}</span>
+                    </span>
+                    {doctorName && (
+                      <span className="text-[10px] text-slate-300 font-semibold block mt-0.5 pl-3.5">
+                        Phụ trách: {doctorName}
+                      </span>
+                    )}
+                  </div>
+                  {isEditing && !hasCatPermission && (
+                    <span className="shrink-0 inline-flex items-center gap-1 text-[9px] font-bold bg-slate-800 text-slate-300 px-2 py-0.5 rounded-md border border-slate-700">
+                      <Lock className="w-2.5 h-2.5" /> Chỉ xem
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-slate-800 text-center text-[10px]">
+                  <div className="bg-slate-800/70 rounded-lg py-1 px-1.5">
+                    <span className="text-slate-400 block text-[9px]">BH</span>
+                    <span className="font-mono font-black text-sky-300 text-xs">{catTotals.bh || 0}</span>
+                  </div>
+                  <div className="bg-slate-800/70 rounded-lg py-1 px-1.5">
+                    <span className="text-slate-400 block text-[9px]">ND</span>
+                    <span className="font-mono font-black text-emerald-300 text-xs">{catTotals.nd || 0}</span>
+                  </div>
+                  <div className="bg-indigo-600/40 border border-indigo-400/30 rounded-lg py-1 px-1.5">
+                    <span className="text-indigo-200 block text-[9px]">Tổng</span>
+                    <span className="font-mono font-black text-white text-xs">{catTotals.total || 0}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Procedure Cards */}
+              <div className="space-y-2">
+                {catItems.map(item => {
+                  const rowCombined = (Number(item.bh) || 0) + (Number(item.nd) || 0);
+                  return (
+                    <div
+                      key={`mobile-item-${item.id}`}
+                      className="bg-white border border-slate-200 rounded-xl p-3 space-y-2.5 shadow-2xs"
+                    >
+                      <div className="text-xs font-bold text-slate-900 leading-snug">
+                        {item.name}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 items-end">
+                        <div className="space-y-1">
+                          <label className="text-[9.5px] font-black uppercase text-indigo-600 block text-center">
+                            BH
+                          </label>
+                          {canEditCat ? (
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              pattern="[0-9]*"
+                              min="0"
+                              value={item.bh === 0 ? '' : item.bh}
+                              placeholder="0"
+                              onChange={(e) => handleInputChange(item.id, 'bh', e.target.value)}
+                              className="w-full min-h-[44px] bg-slate-50 text-slate-900 font-black font-mono text-center border-2 border-slate-200 rounded-lg px-2 py-2 focus:ring-2 focus:ring-indigo-500 focus:bg-white text-base transition"
+                            />
+                          ) : (
+                            <div className="min-h-[38px] flex items-center justify-center rounded-lg bg-indigo-50/50 border border-indigo-100 font-mono font-black text-sm text-indigo-700">
+                              {item.bh || <span className="text-slate-300 font-normal">-</span>}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[9.5px] font-black uppercase text-emerald-600 block text-center">
+                            ND
+                          </label>
+                          {canEditCat ? (
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              pattern="[0-9]*"
+                              min="0"
+                              value={item.nd === 0 ? '' : item.nd}
+                              placeholder="0"
+                              onChange={(e) => handleInputChange(item.id, 'nd', e.target.value)}
+                              className="w-full min-h-[44px] bg-slate-50 text-slate-900 font-black font-mono text-center border-2 border-slate-200 rounded-lg px-2 py-2 focus:ring-2 focus:ring-emerald-500 focus:bg-white text-base transition"
+                            />
+                          ) : (
+                            <div className="min-h-[38px] flex items-center justify-center rounded-lg bg-emerald-50/50 border border-emerald-100 font-mono font-black text-sm text-emerald-700">
+                              {item.nd || <span className="text-slate-300 font-normal">-</span>}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-1">
+                          <span className="text-[9.5px] font-black uppercase text-slate-500 block text-center">
+                            Tổng
+                          </span>
+                          <div className="min-h-[38px] sm:min-h-[44px] flex items-center justify-center rounded-lg bg-slate-100 border border-slate-200 font-mono font-black text-sm text-slate-900">
+                            {rowCombined || <span className="text-slate-300 font-normal">-</span>}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+
+        {/* Mobile Bottom Save/Cancel Bar while Editing or Direct Entry */}
+        {(isEditing || hasDirectlyEditableVisibleCategory) && canUserEditReport && (
+          <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
+            {(isEditing || hasUnsavedEdits) && (
+              <button
+                type="button"
+                onClick={handleDiscardEdits}
+                disabled={isSaving}
+                className="flex-1 min-h-[44px] rounded-xl border border-slate-300 bg-white text-slate-700 font-bold text-xs active:bg-slate-100 transition cursor-pointer"
+              >
+                {isEditing ? 'Hủy bỏ' : 'Hoàn tác'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleRequestSave}
+              disabled={isSaving}
+              className="flex-[2] min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition disabled:opacity-50 cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              {isSaving ? 'Đang lưu...' : (isEditing && hasSavedVisibleCategory) ? 'Lưu thay đổi' : 'Gửi báo cáo'}
+            </button>
+          </div>
+        )}
+
+        {/* Mobile Grand Total Summary Card */}
+        <div className="bg-slate-950 text-white rounded-xl p-3.5 border-t-4 border-indigo-500 shadow-md space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider">
+            <Database className="w-4 h-4 text-indigo-400 shrink-0" />
+            TỔNG CỘNG TOÀN KHOA CẬN LÂM SÀNG
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
+              <span className="text-[9.5px] text-slate-400 block font-bold">Bảo Hiểm (BH)</span>
+              <span className="text-sm font-mono font-black text-sky-300">{grandTotals.bh || 0}</span>
+            </div>
+            <div className="bg-slate-900 border border-slate-800 rounded-lg p-2">
+              <span className="text-[9.5px] text-slate-400 block font-bold">Dịch vụ (ND)</span>
+              <span className="text-sm font-mono font-black text-emerald-400">{grandTotals.nd || 0}</span>
+            </div>
+            <div className="bg-indigo-600 rounded-lg p-2">
+              <span className="text-[9.5px] text-indigo-100 block font-bold">Tổng cộng</span>
+              <span className="text-sm font-mono font-black text-white">{grandTotals.total || 0}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Spreadsheets lookalike report table - Desktop/Tablet */}
+      <div className="hidden md:block overflow-x-auto rounded-2xl border-2 border-slate-300 dark:border-slate-700 shadow-sm bg-white dark:bg-slate-950 transition-all duration-300">
         <table className="min-w-full divide-y divide-slate-150/50 border-collapse bg-white dark:bg-slate-950">
           {/* Header Row */}
           <thead className="bg-slate-50/95 dark:bg-slate-900/95 text-slate-800 dark:text-slate-100 font-semibold text-xs tracking-wider border-b-2 border-slate-300">
@@ -1552,9 +1880,11 @@ export default function ClinicalReportTable({
             {filteredCategories.map(category => {
               const catTotals = calculateCategoryTotals(category.key);
               const hasCatPermission = hasPermissionForCategory(category.key);
+              const canEditCat = hasCatPermission && (isEditing || !hasSavedDataForCategory(category.key));
               
               // Filter report items in this category
               const catItems = currentReport.items.filter(item => item.category === category.key);
+              const doctorName = resolveDepartmentHeadByCategory(category.key, departments, users);
 
               return (
                 <React.Fragment key={category.key}>
@@ -1566,9 +1896,11 @@ export default function ClinicalReportTable({
                           <span className="w-2 h-4 rounded bg-indigo-600 inline-block" />
                           {category.name}
                         </span>
-                        <span className="text-[11.5px] text-slate-600 dark:text-slate-300 font-bold bg-slate-200/70 dark:bg-slate-800 px-3 py-1 rounded-md">
-                          Bác sĩ phụ trách: <strong className="text-slate-800 dark:text-slate-100 font-extrabold">{USERS.find(u => u.role === category.key)?.name || "Bác sĩ khoa"}</strong>
-                        </span>
+                        {doctorName && (
+                          <span className="text-[11.5px] text-slate-600 dark:text-slate-300 font-bold bg-slate-200/70 dark:bg-slate-800 px-3 py-1 rounded-md">
+                            Phụ trách: <strong className="text-slate-800 dark:text-slate-100 font-extrabold">{doctorName}</strong>
+                          </span>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1588,7 +1920,7 @@ export default function ClinicalReportTable({
                         
                         {/* BH Input */}
                         <td className="px-4 py-3 text-center transition-all duration-200 group-hover:bg-indigo-50/10 dark:group-hover:bg-indigo-950/10">
-                          {isEditing && hasCatPermission ? (
+                          {canEditCat ? (
                             <input
                               type="number"
                               min="0"
@@ -1606,7 +1938,7 @@ export default function ClinicalReportTable({
 
                         {/* ND Input */}
                         <td className="px-4 py-3 text-center transition-all duration-200 group-hover:bg-indigo-50/10 dark:group-hover:bg-indigo-950/10">
-                          {isEditing && hasCatPermission ? (
+                          {canEditCat ? (
                             <input
                               type="number"
                               min="0"
@@ -1691,32 +2023,32 @@ export default function ClinicalReportTable({
       {isExportModalOpen && createPortal(
         <div 
           onClick={() => setIsExportModalOpen(false)}
-          className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-[100] p-4 transition-all duration-205"
+          className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-[100] p-2.5 sm:p-4 transition-all duration-205"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl shadow-2xl border border-slate-205 w-full max-w-4xl max-h-[85vh] overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-155 text-slate-800"
+            className="bg-white rounded-xl shadow-2xl border border-slate-205 w-full max-w-4xl max-h-[90vh] sm:max-h-[85vh] overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-155 text-slate-800"
           >
             {/* Modal Header */}
-            <div className="bg-slate-900 text-white px-5 py-4 flex justify-between items-center shrink-0">
-              <div className="flex items-center gap-2">
-                <Database className="w-5 h-5 text-indigo-400" />
-                <div>
-                  <h3 className="font-extrabold text-sm uppercase tracking-wider">Tạo Báo Cáo Tổng Hợp Số Liệu 📊</h3>
-                  <p className="text-[10px] text-slate-300">Tổng hợp danh mục kỹ thuật y sỹ chỉ định toàn khoa cận lâm sàng</p>
+            <div className="bg-slate-900 text-white px-4 py-3 sm:px-5 sm:py-4 flex justify-between items-center shrink-0 gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Database className="w-5 h-5 text-indigo-400 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-xs sm:text-sm uppercase tracking-wider truncate">Tạo Báo Cáo Tổng Hợp Số Liệu 📊</h3>
+                  <p className="text-[10px] text-slate-300 truncate">Tổng hợp danh mục kỹ thuật y sỹ chỉ định toàn khoa cận lâm sàng</p>
                 </div>
               </div>
               <button 
                 type="button"
                 onClick={() => setIsExportModalOpen(false)}
-                className="text-slate-400 hover:text-white transition font-black text-lg p-1.5 hover:bg-slate-800 rounded-md cursor-pointer select-none"
+                className="text-slate-400 hover:text-white transition font-black text-lg p-1.5 hover:bg-slate-800 rounded-md cursor-pointer select-none shrink-0"
               >
                 ✕
               </button>
             </div>
 
             {/* Modal Body */}
-            <div className="p-5 overflow-y-auto space-y-5 flex-1 min-h-0 bg-slate-50/50">
+            <div className="p-3.5 sm:p-5 overflow-y-auto space-y-4 sm:space-y-5 flex-1 min-h-0 bg-slate-50/50">
               {/* Date Interval Selectors */}
               <div className="bg-white border border-slate-200 rounded-lg p-4 grid grid-cols-1 md:grid-cols-2 gap-4 shadow-3xs">
                 <div className="space-y-1.5">
@@ -1759,8 +2091,8 @@ export default function ClinicalReportTable({
                 </div>
 
                 {/* Table Preview */}
-                <div className="border border-slate-205 rounded-lg overflow-hidden bg-white shadow-3xs max-h-[350px] overflow-y-auto">
-                  <table className="w-full text-left border-collapse">
+                <div className="border border-slate-205 rounded-lg overflow-auto bg-white shadow-3xs max-h-[350px]">
+                  <table className="w-full min-w-[500px] text-left border-collapse">
                     <thead className="bg-slate-100 sticky top-0 border-b border-slate-205 z-10 text-[10px] font-black uppercase text-slate-650 tracking-wider">
                       <tr className="divide-x divide-slate-200">
                         <th className="px-3 py-2.5">Chỉ tiêu kỹ thuật y khoa</th>
@@ -1810,21 +2142,21 @@ export default function ClinicalReportTable({
             </div>
 
             {/* Modal Actions Footer */}
-            <div className="bg-slate-50 border-t border-slate-200 px-5 py-4 flex flex-col sm:flex-row justify-between gap-3 shrink-0">
+            <div className="bg-slate-50 border-t border-slate-200 px-3.5 py-3 sm:px-5 sm:py-4 flex flex-col-reverse sm:flex-row justify-between gap-2.5 sm:gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => setIsExportModalOpen(false)}
-                className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 bg-white hover:bg-slate-50 font-extrabold text-xs transition duration-150 cursor-pointer select-none text-center"
+                className="px-4 py-2.5 sm:py-2 border border-slate-300 rounded-lg text-slate-700 bg-white hover:bg-slate-50 font-extrabold text-xs transition duration-150 cursor-pointer select-none text-center"
               >
                 Hủy bỏ / Quay lại
               </button>
               
-              <div className="flex flex-wrap gap-2.5 justify-end">
+              <div className="flex flex-col sm:flex-row flex-wrap gap-2 justify-end">
                 {/* EXCEL ACTION */}
                 <button
                   type="button"
                   onClick={handleExportCSV}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
                 >
                   <FileDown className="w-4 h-4 text-emerald-100" />
                   Xuất file Excel (.csv) 📄
@@ -1834,7 +2166,7 @@ export default function ClinicalReportTable({
                 <button
                   type="button"
                   onClick={() => exportConsolidatedReport(exportStartDate, exportEndDate, previewItems, 'pdf')}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
                 >
                   <FileDown className="w-4 h-4 text-indigo-100" />
                   Xuất file PDF 📕
@@ -1844,7 +2176,7 @@ export default function ClinicalReportTable({
                 <button
                   type="button"
                   onClick={() => exportConsolidatedReport(exportStartDate, exportEndDate, previewItems, 'print')}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-slate-850 hover:bg-slate-900 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg bg-slate-850 hover:bg-slate-900 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none"
                 >
                   <Printer className="w-4 h-4 text-slate-300 animate-pulse" />
                   In biểu mẫu 🖨️
@@ -1862,19 +2194,19 @@ export default function ClinicalReportTable({
           onClick={() => {
             if (!isImportingProgress) setIsExcelImportModalOpen(false);
           }}
-          className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-[100] p-4 transition-all duration-205"
+          className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-[100] p-2.5 sm:p-4 transition-all duration-205"
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-xl shadow-2xl border border-slate-205 w-full max-w-4xl max-h-[85vh] overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-155 text-slate-800"
+            className="bg-white rounded-xl shadow-2xl border border-slate-205 w-full max-w-4xl max-h-[90vh] sm:max-h-[85vh] overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-155 text-slate-800"
           >
             {/* Modal Header */}
-            <div className="bg-emerald-700 text-white px-5 py-4 flex justify-between items-center shrink-0">
-              <div className="flex items-center gap-2">
-                <UploadCloud className="w-5 h-5 text-emerald-100" />
-                <div>
-                  <h3 className="font-extrabold text-sm uppercase tracking-wider">Nhập dữ liệu báo cáo qua Excel hàng tháng 📂</h3>
-                  <p className="text-[10px] text-emerald-100/90">Dành riêng cho Quản trị viên (Admin) nhập số liệu của nhiều ngày đồng thời</p>
+            <div className="bg-emerald-700 text-white px-4 py-3 sm:px-5 sm:py-4 flex justify-between items-center shrink-0 gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <UploadCloud className="w-5 h-5 text-emerald-100 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="font-extrabold text-xs sm:text-sm uppercase tracking-wider truncate">Nhập dữ liệu báo cáo qua Excel hàng tháng 📂</h3>
+                  <p className="text-[10px] text-emerald-100/90 truncate">Dành riêng cho Quản trị viên (Admin) nhập số liệu của nhiều ngày đồng thời</p>
                 </div>
               </div>
               <button 
@@ -1882,7 +2214,7 @@ export default function ClinicalReportTable({
                 onClick={() => {
                   if (!isImportingProgress) setIsExcelImportModalOpen(false);
                 }}
-                className="text-emerald-200 hover:text-white transition font-black text-lg p-1.5 hover:bg-emerald-800 rounded-md cursor-pointer select-none"
+                className="text-emerald-200 hover:text-white transition font-black text-lg p-1.5 hover:bg-emerald-800 rounded-md cursor-pointer select-none shrink-0"
                 disabled={isImportingProgress}
               >
                 ✕
@@ -1890,7 +2222,7 @@ export default function ClinicalReportTable({
             </div>
 
             {/* Modal Body */}
-            <div className="p-5 overflow-y-auto space-y-5 flex-1 min-h-0 bg-slate-50/50">
+            <div className="p-3.5 sm:p-5 overflow-y-auto space-y-4 sm:space-y-5 flex-1 min-h-0 bg-slate-50/50">
               
               {/* Instructions and Download Template */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1992,8 +2324,8 @@ export default function ClinicalReportTable({
                   <h4 className="text-[10px] uppercase tracking-wider font-extrabold text-slate-700 flex items-center gap-1">
                     📊 Xem trước dữ liệu chuẩn bị nạp vào hệ thống:
                   </h4>
-                  <div className="border border-slate-205 rounded-lg overflow-hidden bg-white shadow-3xs max-h-[220px] overflow-y-auto">
-                    <table className="w-full text-left border-collapse text-xs">
+                  <div className="border border-slate-205 rounded-lg overflow-auto bg-white shadow-3xs max-h-[220px]">
+                    <table className="w-full min-w-[540px] text-left border-collapse text-xs">
                       <thead className="bg-slate-100 sticky top-0 border-b border-slate-205 z-10 text-[9px] font-black uppercase text-slate-650 tracking-wider">
                         <tr className="divide-x divide-slate-200">
                           <th className="px-3 py-2">Ngày kê khai</th>
@@ -2012,7 +2344,7 @@ export default function ClinicalReportTable({
                             <tr key={r.date} className="hover:bg-slate-50 divide-x divide-slate-100">
                               <td className="px-3 py-1.5 font-bold text-slate-900">{formatDateToDDMMYYYY(r.date)}</td>
                               <td className="px-3 py-1.5 text-center text-[10px] text-emerald-800 font-black uppercase">DUYỆT TỰ ĐỘNG</td>
-                              <td className="px-3 py-1.5 text-center text-slate-500">{currentUser.name}</td>
+                              <td className="px-3 py-1.5 text-center text-slate-500">{actorDisplayName}</td>
                               <td className="px-3 py-1.5 text-center font-mono text-sky-700">{bh} ca</td>
                               <td className="px-3 py-1.5 text-center font-mono text-emerald-700">{nd} ca</td>
                               <td className="px-3 py-1.5 text-center font-mono font-bold bg-slate-100 text-slate-800">{bh+nd} ca</td>
@@ -2027,11 +2359,11 @@ export default function ClinicalReportTable({
             </div>
 
             {/* Modal Actions Footer */}
-            <div className="bg-slate-50 border-t border-slate-200 px-5 py-4 flex justify-between items-center shrink-0">
+            <div className="bg-slate-50 border-t border-slate-200 px-3.5 py-3 sm:px-5 sm:py-4 flex flex-col-reverse sm:flex-row justify-between sm:items-center gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setIsExcelImportModalOpen(false)}
-                className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 bg-white hover:bg-slate-50 font-extrabold text-xs transition duration-150 cursor-pointer select-none text-center"
+                className="px-4 py-2.5 sm:py-2 border border-slate-300 rounded-lg text-slate-700 bg-white hover:bg-slate-50 font-extrabold text-xs transition duration-150 cursor-pointer select-none text-center"
                 disabled={isImportingProgress}
               >
                 Hủy bỏ / Quay lại
@@ -2041,7 +2373,7 @@ export default function ClinicalReportTable({
                 type="button"
                 onClick={handleExecuteImport}
                 disabled={parsedReports.length === 0 || isImportingProgress}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs transition duration-150 shadow-xs cursor-pointer select-none disabled:opacity-50"
               >
                 {isImportingProgress ? (
                   <>
@@ -2214,6 +2546,96 @@ export default function ClinicalReportTable({
         document.body
       )}
 
+      {isSaveConfirmOpen && createPortal(
+        <div
+          onClick={() => !isSaving && setIsSaveConfirmOpen(false)}
+          className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-[20000] animate-fade-in text-slate-800"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-amber-200 space-y-4 animate-scale-up text-left"
+          >
+            <div className="flex items-start gap-3">
+              <span className="p-2.5 rounded-full bg-amber-50 text-amber-600 shrink-0 border border-amber-200">
+                <ShieldAlert className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <h4 className="font-extrabold text-slate-900 text-sm">
+                  Xác nhận lưu thay đổi số liệu
+                </h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Ngày báo cáo: <strong className="text-slate-800">{formatDateToDDMMYYYY(activeDate)}</strong> · Người sửa: <strong className="text-slate-800">{actorDisplayName}</strong>
+                </p>
+              </div>
+            </div>
+
+            {savedReportForActiveDate?.status === 'approved' && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11.5px] text-amber-900 font-medium leading-relaxed">
+                {currentUser.role === 'admin' || currentUser.role === 'truongKhoa'
+                  ? 'Báo cáo ngày này đã phê duyệt. Sau khi xác nhận, số liệu mới sẽ được cập nhật và giữ trạng thái Đã phê duyệt.'
+                  : 'Báo cáo ngày này đã được phê duyệt trước đó. Sau khi xác nhận lưu, số liệu mới sẽ chuyển sang trạng thái Chờ Trưởng khoa phê duyệt lại.'}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                Chi tiết số liệu thay đổi ({changedReportItems.length} chỉ tiêu)
+              </span>
+
+              {changedReportItems.length > 0 ? (
+                <div className="max-h-52 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100 bg-slate-50/70">
+                  {changedReportItems.map(diff => (
+                    <div key={diff.id} className="px-3 py-2 text-xs space-y-1">
+                      <div className="font-bold text-slate-900">{diff.name}</div>
+                      <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+                        {diff.oldBh !== diff.newBh && (
+                          <span className="text-sky-700 font-semibold">
+                            BH: <span className="line-through text-slate-400">{diff.oldBh}</span> → <strong>{diff.newBh}</strong>
+                          </span>
+                        )}
+                        {diff.oldNd !== diff.newNd && (
+                          <span className="text-emerald-700 font-semibold">
+                            ND: <span className="line-through text-slate-400">{diff.oldNd}</span> → <strong>{diff.newNd}</strong>
+                          </span>
+                        )}
+                        <span className="text-slate-700 font-semibold">
+                          Tổng: <span className="line-through text-slate-400">{diff.oldBh + diff.oldNd}</span> → <strong>{diff.newBh + diff.newNd}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-600 font-medium">
+                  Chưa có chỉ tiêu nào thay đổi giá trị so với số liệu đang lưu.
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsSaveConfirmOpen(false)}
+                disabled={isSaving}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 text-slate-700 bg-white text-xs font-bold transition hover:bg-slate-50 cursor-pointer"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => void handleSave()}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold transition cursor-pointer active:scale-95 flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {isSaving ? 'Đang lưu...' : 'Xác nhận lưu'}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {overwriteWarningDates && createPortal(
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-[20000] animate-fade-in text-slate-800">
           <div className="bg-white rounded-xl max-w-sm w-full p-5 shadow-xl border border-slate-205 space-y-4 animate-scale-up text-left">
@@ -2278,7 +2700,7 @@ export default function ClinicalReportTable({
 
       {/* Floating real-time background sync progress widget */}
       {isSyncingSheets && syncProgress && createPortal(
-        <div className="fixed bottom-5 right-5 bg-slate-900/95 dark:bg-slate-950/95 text-white p-4.5 rounded-xl shadow-2xl border border-indigo-500/30 backdrop-blur-md max-w-sm w-80 space-y-3 animate-slide-in z-[50000] text-left">
+        <div className="fixed bottom-20 md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 bg-slate-900/95 dark:bg-slate-950/95 text-white p-3.5 sm:p-4.5 rounded-xl shadow-2xl border border-indigo-500/30 backdrop-blur-md max-w-sm w-auto sm:w-80 space-y-3 animate-slide-in z-[50000] text-left">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="p-1 rounded bg-indigo-950/80 text-indigo-400">

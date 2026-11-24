@@ -28,6 +28,29 @@ export interface DailyReport {
   approvedBy?: string;
 }
 
+export interface MeetingAttachment {
+  id: string;
+  name: string;
+  size: number; // size in bytes
+  type: string; // mimeType or extension
+  url: string; // base64 or download/preview url
+  uploadedAt: string;
+  uploadedBy?: string;
+  description?: string;
+}
+
+export interface MeetingImportantItem {
+  id: string;
+  tag: string; // e.g. "⚡ Quan trọng", "🚨 Khẩn cấp", "📋 Chỉ đạo Trưởng khoa", "⚠️ Sự cố máy móc", "💡 Đề xuất cải tiến", "💊 Vật tư y tế", "👥 Phân công nhiệm vụ", "🔬 Kiểm chuẩn IQC"
+  title: string;
+  details?: string;
+  priority: 'high' | 'medium' | 'normal';
+  status: 'pending' | 'in_progress' | 'resolved';
+  assignee?: string;
+  deadline?: string;
+  createdAt: string;
+}
+
 export interface Meeting {
   id: string;
   title: string;
@@ -37,10 +60,16 @@ export interface Meeting {
   secretary: string;
   attendees: string[];
   agenda: string;
-  notes?: string; // Digital meeting notes
-  minutes?: string; // AI generated handover minutes
+  notes?: string; // Digital meeting notes (markdown format)
+  minutes?: string; // AI generated final handover minutes
+  minutesDraft?: string; // Editable draft before final approval
   status: 'scheduled' | 'ongoing' | 'completed' | 'cancelled';
   createdBy?: string; // Optional user who created the meeting
+  attachments?: MeetingAttachment[]; // Attached documents, medical images, scan files
+  tags?: string[]; // Tag labels attached to the meeting
+  importantPoints?: MeetingImportantItem[]; // Tagged key items / action points
+  selectedReportDates?: string[]; // Dates of daily clinical reports linked for AI summary
+  clinicalSummary?: string; // Summarized clinical daily reports text
 }
 
 export interface Notification {
@@ -101,6 +130,7 @@ export interface SystemSettings {
   googleSpreadsheetUrl?: string;
   googleAccessToken?: string;
   googleApiKey?: string;
+  googleAppsScriptUrl?: string;
   googleRefreshToken?: string;
   googleClientId?: string;
   googleClientSecret?: string;
@@ -111,6 +141,7 @@ export interface SystemSettings {
   bannerPosition?: 'center' | 'top' | 'bottom';
   bannerOverlayOpacity?: number;
   bannerRepeat?: 'no-repeat' | 'repeat';
+  bannerEffect?: 'cinematic' | 'shimmer' | 'zoom-hover' | 'none';
 }
 
 export interface WorkReport {
