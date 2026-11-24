@@ -4,6 +4,7 @@ import { User, PrintSettings } from '../types';
 import { CATEGORIES, DEFAULT_PRINT_SETTINGS } from '../data';
 import { normalizeHexColor } from '../utils/color';
 import { BANNER_IMAGE_PRESETS } from '../utils/bannerAssets';
+import { extractSpreadsheetId } from '../services/googleSheetsService';
 import { 
   Users, 
   Building2, 
@@ -40,7 +41,8 @@ import {
   Copy,
   Bot,
   RefreshCw,
-  MessageSquare
+  MessageSquare,
+  ExternalLink
 } from 'lucide-react';
 
 const formatBirthDateToDDMMYYYY = (val: any): string | undefined => {
@@ -597,8 +599,60 @@ export default function PersonnelManager({
   const [googleAccessToken, setGoogleAccessToken] = useState(() => localStorage.getItem('google_access_token') || '');
   const [googleSpreadsheetUrl, setGoogleSpreadsheetUrl] = useState(() => localStorage.getItem('google_spreadsheet_url') || 'https://docs.google.com/spreadsheets/d/1n7yQQmninnDTVNtIZqCzUEiAI1jRHSj4VTr7pVs3KMM/edit?usp=sharing');
   const [googleClientId, setGoogleClientId] = useState(() => localStorage.getItem('google_client_id') || '1067215171120-g7a7fge4vbe050m3oabm896v1k6g6m2f.apps.googleusercontent.com');
+  const [newSheetYear, setNewSheetYear] = useState<string>(() => String(new Date().getFullYear()));
+  const [newSheetYearUrl, setNewSheetYearUrl] = useState<string>('');
+  const [yearSheetError, setYearSheetError] = useState<string | null>(null);
   const [showAppsScriptCode, setShowAppsScriptCode] = useState(false);
   const [copiedAppsScript, setCopiedAppsScript] = useState(false);
+
+  const yearlySpreadsheetMap: Record<string, string> = systemSettings?.googleSpreadsheetUrlsByYear || {};
+
+  const updateYearlySpreadsheets = (nextMap: Record<string, string>) => {
+    try {
+      localStorage.setItem('google_spreadsheet_urls_by_year', JSON.stringify(nextMap));
+    } catch {}
+    onUpdateSettings?.({ googleSpreadsheetUrlsByYear: nextMap });
+  };
+
+  const handleAddYearSheet = () => {
+    setYearSheetError(null);
+    const cleanYear = String(newSheetYear || '').trim();
+    const yearNum = parseInt(cleanYear, 10);
+    if (!/^\d{4}$/.test(cleanYear) || isNaN(yearNum) || yearNum < 2000 || yearNum > 2100) {
+      setYearSheetError('Vui lòng nhập năm hợp lệ (4 chữ số, ví dụ 2026).');
+      return;
+    }
+    const cleanUrl = String(newSheetYearUrl || '').trim();
+    if (!cleanUrl) {
+      setYearSheetError('Vui lòng dán đường dẫn (hoặc ID) file Google Sheets cho năm này.');
+      return;
+    }
+    if (!extractSpreadsheetId(cleanUrl)) {
+      setYearSheetError('Đường dẫn hoặc Spreadsheet ID không đúng định dạng Google Sheets.');
+      return;
+    }
+    const nextMap = {
+      ...yearlySpreadsheetMap,
+      [cleanYear]: cleanUrl
+    };
+    updateYearlySpreadsheets(nextMap);
+    setNewSheetYearUrl('');
+    setNewSheetYear(String(yearNum + 1));
+  };
+
+  const handleUpdateYearSheetUrl = (yearKey: string, val: string) => {
+    const nextMap = {
+      ...yearlySpreadsheetMap,
+      [yearKey]: val
+    };
+    updateYearlySpreadsheets(nextMap);
+  };
+
+  const handleRemoveYearSheet = (yearKey: string) => {
+    const nextMap = { ...yearlySpreadsheetMap };
+    delete nextMap[yearKey];
+    updateYearlySpreadsheets(nextMap);
+  };
 
   const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
   try {
@@ -3904,9 +3958,11 @@ function jsonResponse(obj) {
               </div>
             </div>
 
-            {/* Input link Spreadsheet */}
-            <div className="space-y-1.5 max-w-3xl">
-              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block">Đường dẫn Google Sheets đồng bộ:</label>
+            {/* Input link Spreadsheet mặc định (dự phòng chung) */}
+            <div className="space-y-1.5 max-w-4xl">
+              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block">
+                Đường dẫn Google Sheets mặc định (dùng chung khi năm chưa cấu hình riêng):
+              </label>
               <div className="relative">
                 <span className="absolute left-3 top-2.5 text-[11px] text-slate-400 font-mono select-none">🔗</span>
                 <input 
@@ -3923,6 +3979,181 @@ function jsonResponse(obj) {
                 />
               </div>
               <p className="text-[10px] text-slate-400 font-medium">Lưu ý: Mọi thay đổi về đường dẫn sẽ tự động lưu trữ và áp dụng ngay lập tức cho các nút đồng bộ.</p>
+            </div>
+
+            {/* Multi-Year Google Sheets Mapping */}
+            <div className="p-4 bg-white dark:bg-slate-950 border border-slate-250 dark:border-slate-800 rounded-xl space-y-3.5 shadow-2xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-150 dark:border-slate-800 pb-2.5">
+                <div>
+                  <h4 className="font-extrabold text-slate-850 dark:text-white text-xs flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-sky-600" />
+                    Liên kết nhiều file Google Sheets theo từng năm
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800">
+                      {Object.keys(yearlySpreadsheetMap).length} năm đã liên kết
+                    </span>
+                  </h4>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium mt-0.5">
+                    Mỗi năm có thể gắn với 1 file Google Sheets riêng (chứa 12 sheet Tháng 1 → Tháng 12). Khi đồng bộ ngày/tháng/năm hoặc chạy tự động/Telegram, hệ thống sẽ tự chọn đúng file của năm đó.
+                  </p>
+                </div>
+              </div>
+
+              {/* Configured Year Rows */}
+              {Object.keys(yearlySpreadsheetMap).length > 0 ? (
+                <div className="space-y-2">
+                  {Object.keys(yearlySpreadsheetMap)
+                    .sort((a, b) => Number(a) - Number(b))
+                    .map((yearKey) => {
+                      const urlVal = yearlySpreadsheetMap[yearKey] || '';
+                      const extractedId = extractSpreadsheetId(urlVal);
+                      const isCurrentYear = String(new Date().getFullYear()) === yearKey;
+                      return (
+                        <div
+                          key={yearKey}
+                          className={`flex flex-col md:flex-row md:items-center gap-2 p-2.5 rounded-lg border transition ${
+                            isCurrentYear
+                              ? 'bg-sky-50/40 dark:bg-sky-950/20 border-sky-200 dark:border-sky-800'
+                              : 'bg-slate-50/70 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 shrink-0 min-w-[135px]">
+                            <span className={`px-2.5 py-1 rounded-md font-extrabold text-xs ${
+                              isCurrentYear
+                                ? 'bg-sky-600 text-white'
+                                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                            }`}>
+                              Năm {yearKey}
+                            </span>
+                            {isCurrentYear && (
+                              <span className="text-[9.5px] font-black text-sky-700 dark:text-sky-400 uppercase">Hiện tại</span>
+                            )}
+                          </div>
+
+                          <div className="flex-1 min-w-0">
+                            <input
+                              type="text"
+                              value={urlVal}
+                              onChange={(e) => handleUpdateYearSheetUrl(yearKey, e.target.value)}
+                              placeholder={`Dán link Google Sheet cho năm ${yearKey}...`}
+                              className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-250 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-hidden focus:ring-1 focus:ring-sky-500"
+                            />
+                            <div className="flex items-center justify-between mt-1 px-0.5">
+                              <span className={`text-[9.5px] font-mono ${extractedId ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}>
+                                {extractedId ? `✓ ID: ${extractedId}` : '⚠ Đường dẫn hoặc ID chưa hợp lệ'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0 self-end md:self-center">
+                            {urlVal && /^https?:\/\//i.test(urlVal) && (
+                              <a
+                                href={urlVal}
+                                target="_blank"
+                                rel="noreferrer"
+                                title={`Mở file Google Sheet năm ${yearKey}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-250 dark:border-slate-700 bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-400 hover:bg-sky-50 text-[11px] font-bold transition"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                Mở Sheet
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveYearSheet(yearKey)}
+                              title={`Xóa liên kết năm ${yearKey}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 text-red-600 dark:text-red-400 hover:bg-red-100 text-[11px] font-bold cursor-pointer transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Xóa
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              ) : (
+                <div className="p-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/40 text-[11px] text-slate-500 dark:text-slate-400 font-medium text-center">
+                  Chưa thêm liên kết riêng theo năm. Hệ thống hiện đang dùng đường dẫn Google Sheets mặc định cho tất cả các năm.
+                </div>
+              )}
+
+              {/* Add New Year Form */}
+              <div className="pt-2 border-t border-slate-150 dark:border-slate-800 space-y-2">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider shrink-0">Năm:</label>
+                    <input
+                      type="number"
+                      min={2000}
+                      max={2100}
+                      value={newSheetYear}
+                      onChange={(e) => {
+                        setNewSheetYear(e.target.value);
+                        setYearSheetError(null);
+                      }}
+                      className="w-24 px-2.5 py-1.5 text-xs font-extrabold border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-hidden focus:ring-1 focus:ring-sky-500"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={newSheetYearUrl}
+                    onChange={(e) => {
+                      setNewSheetYearUrl(e.target.value);
+                      setYearSheetError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddYearSheet();
+                      }
+                    }}
+                    placeholder="Dán link Google Sheets cho năm mới (https://docs.google.com/spreadsheets/d/...)"
+                    className="flex-1 px-3 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-hidden focus:ring-1 focus:ring-sky-500 font-medium"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddYearSheet}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-md bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs cursor-pointer transition shrink-0"
+                  >
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    Thêm liên kết năm
+                  </button>
+                </div>
+
+                {/* Quick fill year selector buttons */}
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
+                  <span className="font-bold">Chọn nhanh năm:</span>
+                  {[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1]
+                    .filter((yr) => !yearlySpreadsheetMap[String(yr)])
+                    .map((yr) => (
+                      <button
+                        key={yr}
+                        type="button"
+                        onClick={() => setNewSheetYear(String(yr))}
+                        className={`px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer transition ${
+                          newSheetYear === String(yr)
+                            ? 'bg-sky-100 border-sky-300 text-sky-800 dark:bg-sky-950 dark:border-sky-700 dark:text-sky-300'
+                            : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        Năm {yr}
+                      </button>
+                    ))}
+                  {googleSpreadsheetUrl && !yearlySpreadsheetMap[newSheetYear] && (
+                    <button
+                      type="button"
+                      onClick={() => setNewSheetYearUrl(googleSpreadsheetUrl)}
+                      className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 font-semibold cursor-pointer transition"
+                    >
+                      Dùng thử link mặc định cho năm {newSheetYear}
+                    </button>
+                  )}
+                </div>
+
+                {yearSheetError && (
+                  <p className="text-[10.5px] text-red-600 dark:text-red-400 font-bold">⚠️ {yearSheetError}</p>
+                )}
+              </div>
             </div>
 
             {/* No-login Sync Block: Apps Script Webhook + API Key */}

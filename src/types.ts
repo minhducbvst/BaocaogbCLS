@@ -128,6 +128,7 @@ export interface SystemSettings {
   autoSyncEnabled?: boolean;
   autoSyncTime?: string;
   googleSpreadsheetUrl?: string;
+  googleSpreadsheetUrlsByYear?: Record<string, string>;
   googleAccessToken?: string;
   googleApiKey?: string;
   googleAppsScriptUrl?: string;

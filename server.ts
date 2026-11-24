@@ -559,6 +559,7 @@ let systemSettings = {
   autoSyncEnabled: false,
   autoSyncTime: "12:00",
   googleSpreadsheetUrl: "https://docs.google.com/spreadsheets/d/1n7yQQmninnDTVNtIZqCzUEiAI1jRHSj4VTr7pVs3KMM/edit?usp=sharing",
+  googleSpreadsheetUrlsByYear: {} as Record<string, string>,
   googleAccessToken: "",
   googleApiKey: "",
   googleAppsScriptUrl: "",
@@ -825,6 +826,22 @@ app.post("/api/settings", (req, res) => {
     ...systemSettings,
     ...newSettings
   };
+
+  if (newSettings.googleSpreadsheetUrlsByYear !== undefined) {
+    const cleanedMap: Record<string, string> = {};
+    if (newSettings.googleSpreadsheetUrlsByYear && typeof newSettings.googleSpreadsheetUrlsByYear === "object") {
+      for (const [k, v] of Object.entries(newSettings.googleSpreadsheetUrlsByYear)) {
+        const yearKey = String(k || "").trim();
+        const urlVal = String(v ?? "").trim();
+        if (/^\d{4}$/.test(yearKey)) {
+          cleanedMap[yearKey] = urlVal;
+        }
+      }
+    }
+    systemSettings.googleSpreadsheetUrlsByYear = cleanedMap;
+  } else if (!systemSettings.googleSpreadsheetUrlsByYear || typeof systemSettings.googleSpreadsheetUrlsByYear !== "object") {
+    systemSettings.googleSpreadsheetUrlsByYear = {};
+  }
 
   // Ensure essential defaults are kept if they became falsy
   if (!systemSettings.googleSpreadsheetUrl) {
@@ -2756,6 +2773,39 @@ app.get("/api/sheets/sync-status", (req, res) => {
   res.json(job);
 });
 
+function extractSpreadsheetIdFromUrl(rawUrl: string): string {
+  const clean = String(rawUrl || "").trim();
+  if (!clean) return "";
+  const match = clean.match(/\/d\/([a-zA-Z0-9-_]+)/);
+  if (match && match[1]) {
+    return match[1];
+  }
+  return /^[a-zA-Z0-9-_]+$/.test(clean) ? clean : "";
+}
+
+function resolveSpreadsheetUrlForYear(
+  targetYear: number | string | undefined,
+  settingsObj: any,
+  explicitOverrideUrl?: string
+): string {
+  const yearKey = targetYear !== undefined && targetYear !== null ? String(targetYear).trim() : "";
+  const byYear = settingsObj?.googleSpreadsheetUrlsByYear;
+  const yearSpecificUrl =
+    yearKey && byYear && typeof byYear === "object"
+      ? String(byYear[yearKey] || "").trim()
+      : "";
+  const defaultUrl = String(settingsObj?.googleSpreadsheetUrl || "").trim();
+  const cleanOverride = String(explicitOverrideUrl || "").trim();
+
+  if (yearSpecificUrl) {
+    if (!cleanOverride || cleanOverride === defaultUrl) {
+      return yearSpecificUrl;
+    }
+    return cleanOverride;
+  }
+  return cleanOverride || defaultUrl;
+}
+
 // 6. Google Sheets API Sync Endpoint
 app.post("/api/sheets/sync", async (req, res) => {
   const { month, year, accessToken, spreadsheetUrl, appsScriptUrl, syncAllMonth, date, syncType, overwrite, activeUser } = req.body;
@@ -2781,18 +2831,14 @@ app.post("/api/sheets/sync", async (req, res) => {
     return res.status(400).json({ error: "Thiếu Access Token hoặc Google Apps Script Webhook URL. Vui lòng kết nối tài khoản Google hoặc cấu hình Webhook." });
   }
 
-  const cleanUrl = String(spreadsheetUrl || systemSettings.googleSpreadsheetUrl || "").trim();
+  const targetYearForSheet =
+    (date && String(date).split("-")[0]) ||
+    (year !== undefined && year !== null ? String(year) : String(new Date().getFullYear()));
+  const cleanUrl = resolveSpreadsheetUrlForYear(targetYearForSheet, systemSettings, spreadsheetUrl);
 
-  // Extract Spreadsheet ID from URL
-  let spreadsheetId = "";
-  try {
-    const match = cleanUrl.match(/\/d\/([a-zA-Z0-9-_]+)/);
-    if (match) {
-      spreadsheetId = match[1];
-    } else {
-      spreadsheetId = cleanUrl; // assume raw ID if no URL format
-    }
-  } catch (e) {
+  // Extract Spreadsheet ID from URL safely
+  const spreadsheetId = extractSpreadsheetIdFromUrl(cleanUrl);
+  if (cleanUrl && !spreadsheetId) {
     return res.status(400).json({ error: "Đường dẫn Google Sheets không đúng định dạng." });
   }
 
@@ -3622,18 +3668,14 @@ app.post("/api/sheets/pull", async (req, res) => {
     return res.status(400).json({ error: "Thiếu thông tin kết nối Google Sheets. Vui lòng nhập Google API Key (cho bảng tính công khai), Google Apps Script Webhook, hoặc kết nối tài khoản Google." });
   }
 
-  const cleanUrl = String(spreadsheetUrl || systemSettings.googleSpreadsheetUrl || "").trim();
+  const targetYearForSheet =
+    (date && String(date).split("-")[0]) ||
+    (year !== undefined && year !== null ? String(year) : String(new Date().getFullYear()));
+  const cleanUrl = resolveSpreadsheetUrlForYear(targetYearForSheet, systemSettings, spreadsheetUrl);
 
-  // Extract Spreadsheet ID from URL
-  let spreadsheetId = "";
-  try {
-    const match = cleanUrl.match(/\/d\/([a-zA-Z0-9-_]+)/);
-    if (match) {
-      spreadsheetId = match[1];
-    } else {
-      spreadsheetId = cleanUrl; // assume raw ID if no URL format
-    }
-  } catch (e) {
+  // Extract Spreadsheet ID from URL safely
+  const spreadsheetId = extractSpreadsheetIdFromUrl(cleanUrl);
+  if (cleanUrl && !spreadsheetId) {
     return res.status(400).json({ error: "Đường dẫn Google Sheets không đúng định dạng." });
   }
 
@@ -4527,10 +4569,6 @@ function formatTelegramReportMessage(
 async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?: string, forceOverwrite: boolean = false) {
   try {
     const settings = systemSettings as any;
-    const spreadsheetUrl = settings.googleSpreadsheetUrl || "";
-    if (!spreadsheetUrl) {
-      throw new Error("Đường dẫn Google Sheets chưa được cấu hình.");
-    }
 
     let targetDateStr = customDateStr;
     let targetYear = 0;
@@ -4554,19 +4592,16 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
       }
     }
 
-    console.log(`[Auto-Sync] Bắt đầu đồng bộ tự động ngày ${targetDateStr}...`);
-
-    const cleanUrl = String(spreadsheetUrl).trim();
-    let spreadsheetId = "";
-    const match = cleanUrl.match(/\/d\/([a-zA-Z0-9-_]+)/);
-    if (match) {
-      spreadsheetId = match[1];
-    } else {
-      spreadsheetId = cleanUrl;
+    const spreadsheetUrl = resolveSpreadsheetUrlForYear(targetYear, settings);
+    if (!spreadsheetUrl) {
+      throw new Error(`Đường dẫn Google Sheets cho năm ${targetYear} chưa được cấu hình.`);
     }
 
+    console.log(`[Auto-Sync] Bắt đầu đồng bộ tự động ngày ${targetDateStr} (Năm ${targetYear})...`);
+
+    const spreadsheetId = extractSpreadsheetIdFromUrl(spreadsheetUrl);
     if (!spreadsheetId) {
-      throw new Error("Không thể xác định Spreadsheet ID.");
+      throw new Error(`Không thể xác định Spreadsheet ID hợp lệ cho năm ${targetYear}.`);
     }
 
     let token = "";
@@ -5983,6 +6018,9 @@ async function syncAllFromFirebase() {
       // Ensure essential defaults are kept if they became falsy in the DB/local backup
       if (!systemSettings.googleSpreadsheetUrl) {
         systemSettings.googleSpreadsheetUrl = "https://docs.google.com/spreadsheets/d/1n7yQQmninnDTVNtIZqCzUEiAI1jRHSj4VTr7pVs3KMM/edit?usp=sharing";
+      }
+      if (!systemSettings.googleSpreadsheetUrlsByYear || typeof systemSettings.googleSpreadsheetUrlsByYear !== "object") {
+        systemSettings.googleSpreadsheetUrlsByYear = {};
       }
       if (!systemSettings.googleClientId) {
         systemSettings.googleClientId = "1067215171120-g7a7fge4vbe050m3oabm896v1k6g6m2f.apps.googleusercontent.com";

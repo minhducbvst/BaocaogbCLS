@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { UploadCloud, DownloadCloud, RefreshCw } from 'lucide-react';
+import { UploadCloud, DownloadCloud, RefreshCw, ExternalLink } from 'lucide-react';
+import { resolveSpreadsheetUrlForYear, extractSpreadsheetId } from '../../services/googleSheetsService';
 
 interface SyncMessage {
   type: 'success' | 'error';
@@ -64,6 +65,29 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
   const [syncOverwrite, setSyncOverwrite] = useState<boolean>(true);
 
   if (!isOpen || currentUser.role !== 'admin') return null;
+
+  const selectedYear = (() => {
+    const parsed = parseInt(String(syncSelectedDate || '').split('-')[0], 10);
+    return !isNaN(parsed) ? parsed : new Date().getFullYear();
+  })();
+  const resolvedSheetInfo = resolveSpreadsheetUrlForYear(selectedYear, systemSettings);
+  const resolvedSheetId = extractSpreadsheetId(resolvedSheetInfo.url);
+  const availableYears = Array.from(
+    new Set([
+      2023,
+      2024,
+      2025,
+      2026,
+      2027,
+      2028,
+      2029,
+      2030,
+      selectedYear,
+      ...Object.keys(systemSettings?.googleSpreadsheetUrlsByYear || {})
+        .map((y) => parseInt(y, 10))
+        .filter((y) => !isNaN(y))
+    ])
+  ).sort((a, b) => a - b);
 
   return createPortal(
     <div 
@@ -334,13 +358,45 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
                         }}
                         className="w-full sm:w-auto px-2.5 py-2 sm:py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 font-bold text-xs outline-none focus:ring-2 focus:ring-indigo-500/20 cursor-pointer"
                       >
-                        {[2024, 2025, 2026, 2027, 2028, 2029, 2030].map(yr => (
+                        {availableYears.map(yr => (
                           <option key={yr} value={yr} className="bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200">{yr}</option>
                         ))}
                       </select>
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* Active target Google Sheet indicator for the selected year */}
+              <div className={`mt-1 px-3 py-2 rounded-lg border text-[11px] flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                resolvedSheetInfo.isYearSpecific
+                  ? 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300'
+                  : 'bg-slate-50 dark:bg-slate-950/50 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+              }`}>
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="font-extrabold shrink-0">
+                    {resolvedSheetInfo.isYearSpecific
+                      ? `✅ File Google Sheet riêng cho Năm ${selectedYear}:`
+                      : `📄 File Google Sheet mặc định (Năm ${selectedYear} chưa cấu hình riêng):`}
+                  </span>
+                  {resolvedSheetId ? (
+                    <code className="text-[10px] font-mono bg-white/80 dark:bg-slate-900 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 truncate max-w-[230px]">
+                      ID: {resolvedSheetId}
+                    </code>
+                  ) : (
+                    <span className="text-amber-600 font-bold">Chưa có đường dẫn hợp lệ</span>
+                  )}
+                </div>
+                {resolvedSheetInfo.url && /^https?:\/\//i.test(resolvedSheetInfo.url) && (
+                  <a
+                    href={resolvedSheetInfo.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[10.5px] font-extrabold text-sky-700 dark:text-sky-400 hover:underline shrink-0"
+                  >
+                    Mở file Sheet <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
               </div>
             </div>
 

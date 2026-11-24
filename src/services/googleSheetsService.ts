@@ -5,8 +5,39 @@ export interface GoogleSettings {
   googleClientSecret?: string;
   googleTokenRefreshedAt?: number;
   googleSpreadsheetUrl?: string;
+  googleSpreadsheetUrlsByYear?: Record<string, string>;
   googleApiKey?: string;
   googleAppsScriptUrl?: string;
+}
+
+export function extractSpreadsheetId(rawUrlOrId?: string): string {
+  const clean = String(rawUrlOrId || '').trim();
+  if (!clean) return '';
+  const match = clean.match(/\/d\/([a-zA-Z0-9-_]+)/);
+  if (match && match[1]) {
+    return match[1];
+  }
+  return /^[a-zA-Z0-9-_]+$/.test(clean) ? clean : '';
+}
+
+export function resolveSpreadsheetUrlForYear(
+  year: number | string | undefined,
+  settings?: {
+    googleSpreadsheetUrl?: string;
+    googleSpreadsheetUrlsByYear?: Record<string, string>;
+  } | null,
+  fallbackUrl?: string
+): { url: string; isYearSpecific: boolean; matchedYear?: string } {
+  const yearKey = year !== undefined && year !== null ? String(year).trim() : '';
+  const map = settings?.googleSpreadsheetUrlsByYear;
+  if (yearKey && map && typeof map === 'object') {
+    const yearUrl = String(map[yearKey] || '').trim();
+    if (yearUrl) {
+      return { url: yearUrl, isYearSpecific: true, matchedYear: yearKey };
+    }
+  }
+  const general = String(fallbackUrl || settings?.googleSpreadsheetUrl || '').trim();
+  return { url: general, isYearSpecific: false };
 }
 
 function formatFetchError(err: any): string {

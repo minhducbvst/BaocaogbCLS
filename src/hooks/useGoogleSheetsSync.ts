@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { resolveSpreadsheetUrlForYear } from '../services/googleSheetsService';
 
 export interface SyncMessage {
   type: 'success' | 'error';
@@ -75,14 +76,33 @@ export function useGoogleSheetsSync(
     window.location.href = authUrl;
   };
 
+  const getResolvedSpreadsheetUrlForDate = (targetDateStr: string) => {
+    const parsedYear = String(targetDateStr || '').split('-')[0] || String(new Date().getFullYear());
+    let localByYear: Record<string, string> = {};
+    try {
+      const raw = localStorage.getItem('google_spreadsheet_urls_by_year');
+      if (raw) localByYear = JSON.parse(raw);
+    } catch {}
+    const mergedByYear = {
+      ...localByYear,
+      ...(systemSettings?.googleSpreadsheetUrlsByYear || {})
+    };
+    const defaultFallback = localStorage.getItem('google_spreadsheet_url') || googleSpreadsheetUrl || systemSettings?.googleSpreadsheetUrl || '';
+    return resolveSpreadsheetUrlForYear(parsedYear, {
+      googleSpreadsheetUrl: defaultFallback,
+      googleSpreadsheetUrlsByYear: mergedByYear
+    }, defaultFallback);
+  };
+
   const handleSyncToSheets = (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => {
     const freshToken = localStorage.getItem('google_access_token') || '';
     const freshUrl = localStorage.getItem('google_spreadsheet_url') || systemSettings?.googleSpreadsheetUrl || '';
-    
+    const resolvedForSelected = getResolvedSpreadsheetUrlForDate(syncSelectedDate || activeDate);
+
     setGoogleAccessToken(freshToken);
     setGoogleSpreadsheetUrl(freshUrl);
 
-    if (!freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl && !hasAppsScriptWebhook) {
+    if (!resolvedForSelected.url.trim() && !freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl && !hasAppsScriptWebhook) {
       setSheetsSyncMessage({ type: 'error', text: 'Vui lòng thiết lập đường dẫn liên kết Google Sheets hoặc Google Apps Script Webhook trong mục Quản trị hệ thống > Đồng bộ Google Sheets.' });
       return;
     }
@@ -110,7 +130,8 @@ export function useGoogleSheetsSync(
     setSyncJobStatus('queued');
 
     const freshToken = localStorage.getItem('google_access_token') || googleAccessToken || systemSettings?.googleAccessToken || '';
-    const freshUrl = localStorage.getItem('google_spreadsheet_url') || googleSpreadsheetUrl || systemSettings?.googleSpreadsheetUrl || '';
+    const resolvedForTarget = getResolvedSpreadsheetUrlForDate(targetDate);
+    const freshUrl = resolvedForTarget.url || localStorage.getItem('google_spreadsheet_url') || googleSpreadsheetUrl || systemSettings?.googleSpreadsheetUrl || '';
 
     try {
       const d = new Date(targetDate);
@@ -233,11 +254,12 @@ export function useGoogleSheetsSync(
   const handlePullFromSheets = (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => {
     const freshToken = localStorage.getItem('google_access_token') || '';
     const freshUrl = localStorage.getItem('google_spreadsheet_url') || '';
+    const resolvedForSelected = getResolvedSpreadsheetUrlForDate(syncSelectedDate || activeDate);
 
     setGoogleAccessToken(freshToken);
     setGoogleSpreadsheetUrl(freshUrl);
 
-    if (!freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl && !hasAppsScriptWebhook) {
+    if (!resolvedForSelected.url.trim() && !freshUrl.trim() && !systemSettings?.googleSpreadsheetUrl && !hasAppsScriptWebhook) {
       setSheetsSyncMessage({ type: 'error', text: 'Vui lòng thiết lập đường dẫn liên kết Google Sheets trong mục Quản trị hệ thống > Đồng bộ Google Sheets.' });
       return;
     }
@@ -257,7 +279,8 @@ export function useGoogleSheetsSync(
     setSheetsSyncMessage(null);
 
     const freshToken = localStorage.getItem('google_access_token') || googleAccessToken;
-    const freshUrl = localStorage.getItem('google_spreadsheet_url') || googleSpreadsheetUrl;
+    const resolvedForSelected = getResolvedSpreadsheetUrlForDate(syncSelectedDate || activeDate);
+    const freshUrl = resolvedForSelected.url || localStorage.getItem('google_spreadsheet_url') || googleSpreadsheetUrl;
 
     try {
       const d = new Date(syncSelectedDate);

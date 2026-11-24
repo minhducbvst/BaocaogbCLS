@@ -95,6 +95,7 @@ export default function App() {
     autoSyncEnabled: false,
     autoSyncTime: "12:00",
     googleSpreadsheetUrl: "https://docs.google.com/spreadsheets/d/1n7yQQmninnDTVNtIZqCzUEiAI1jRHSj4VTr7pVs3KMM/edit?usp=sharing",
+    googleSpreadsheetUrlsByYear: {},
     googleAccessToken: "",
     googleApiKey: "",
     googleAppsScriptUrl: "",
@@ -397,6 +398,9 @@ export default function App() {
       }
       if (systemSettings.googleSpreadsheetUrl) {
         localStorage.setItem('google_spreadsheet_url', systemSettings.googleSpreadsheetUrl);
+      }
+      if (systemSettings.googleSpreadsheetUrlsByYear && typeof systemSettings.googleSpreadsheetUrlsByYear === 'object') {
+        localStorage.setItem('google_spreadsheet_urls_by_year', JSON.stringify(systemSettings.googleSpreadsheetUrlsByYear));
       }
       if (systemSettings.googleClientId) {
         localStorage.setItem('google_client_id', systemSettings.googleClientId);
