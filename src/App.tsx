@@ -6,6 +6,7 @@ import { normalizeHexColor } from './utils/color';
 import { getUserDepartmentCategory, isCategoryKey, mapDepartmentToCategory, resolveDepartmentHead } from './utils/department';
 import { getBannerImagePreset } from './utils/bannerAssets';
 import Header from './components/Header';
+import DesktopSidebar, { MainTabId } from './components/DesktopSidebar';
 import Dashboard from './components/Dashboard';
 import ClinicalReportTable from './components/ClinicalReportTable';
 import MeetingManager from './components/MeetingManager';
@@ -102,6 +103,7 @@ export default function App() {
     googleClientSecret: "",
     telegramBotToken: "",
     telegramChatId: "",
+    telegramInteractiveEnabled: true,
     bannerStyle: "cover",
     bannerPosition: "center",
     bannerOverlayOpacity: 0.7,
@@ -118,7 +120,23 @@ export default function App() {
     setBannerImgError(false);
   }, [effectiveSettings.bannerPreset, effectiveSettings.bannerUrl]);
 
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'report' | 'meetings' | 'search' | 'personnel' | 'work-reports'>('report');
+  const [activeTab, setActiveTab] = useState<MainTabId>('report');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('hms-sidebar-collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const handleToggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('hms-sidebar-collapsed', String(next));
+      } catch {}
+      return next;
+    });
+  };
   const [activeDate, setActiveDate] = useState<string>(getDefaultActiveDate); // Default to yesterday (one day before today)
   const [selectedMeetingIdProp, setSelectedMeetingIdProp] = useState<string>('');
   const [latestReportDateWithData, setLatestReportDateWithData] = useState<string | null>(null);
@@ -463,6 +481,7 @@ export default function App() {
     } catch (err: any) {
       console.error(err);
       setErrorBanner(err.message || 'Sự cố kết nối mạng.');
+      throw err;
     } finally {
       setIsSyncing(false);
     }
@@ -833,6 +852,25 @@ export default function App() {
     }
   }, [effectiveSettings.bgStyle]);
 
+  const activeBreadcrumb = useMemo(() => {
+    switch (activeTab) {
+      case 'report':
+        return { group: 'Nghiệp vụ chuyên môn', page: 'Kê khai & Phê duyệt số liệu' };
+      case 'dashboard':
+        return { group: 'Nghiệp vụ chuyên môn', page: 'Thống kê & Chỉ số' };
+      case 'meetings':
+        return { group: 'Điều hành & Hội ý', page: 'Hội họp & Biên bản AI' };
+      case 'work-reports':
+        return { group: 'Điều hành & Hội ý', page: 'Báo cáo & Chỉ đạo công việc' };
+      case 'search':
+        return { group: 'Tra cứu & Quản trị', page: 'Tìm kiếm nâng cao' };
+      case 'personnel':
+        return { group: 'Tra cứu & Quản trị', page: 'Quản trị hệ thống' };
+      default:
+        return { group: 'Hệ thống', page: 'Tổng quan' };
+    }
+  }, [activeTab]);
+
   if (!isLoggedIn) {
     return (
       <LoginScreen onLoginSuccess={handleLoginSuccess} initialUser={currentUser} users={users} departments={departments} />
@@ -840,7 +878,7 @@ export default function App() {
   }
 
   return (
-    <div className={`min-h-screen flex flex-col ${bgClass} font-sans antialiased selection:bg-indigo-500 selection:text-white transition-colors duration-300`}>
+    <div className={`min-h-screen md:h-screen md:overflow-hidden flex ${bgClass} font-sans antialiased selection:bg-sky-500 selection:text-white transition-colors duration-300`}>
       <style>{`
         :root {
           --theme-color: ${safeThemeColor};
@@ -1147,6 +1185,18 @@ export default function App() {
         }
       `}</style>
       
+      {/* Desktop Persistent HMS Left Sidebar */}
+      <DesktopSidebar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        currentUser={currentUser}
+        systemSettings={effectiveSettings}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={handleToggleSidebar}
+      />
+
+      {/* Right Main Workspace Column */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen md:h-full md:min-h-0 md:overflow-hidden">
       {/* Real-time Express backend sync and Gemini configuration header */}
       <Header
         currentUser={currentUser}
@@ -1169,9 +1219,12 @@ export default function App() {
         onOpenSettings={() => setIsSettingsOpen(true)}
         onLogout={handleLogout}
         systemSettings={effectiveSettings}
+        breadcrumb={activeBreadcrumb}
       />
 
-      <div className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-4 pb-4 md:pb-8 space-y-3 sm:space-y-4">
+      {/* Independent Scrollable Right Content Area on Desktop */}
+      <div className="flex-1 min-w-0 flex flex-col md:overflow-y-auto custom-scrollbar">
+      <div className="flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-4 lg:py-5 pb-4 md:pb-8 space-y-3 sm:space-y-4">
 
         {/* Dynamic Alert and connection checks */}
         {errorBanner && (
@@ -1507,81 +1560,7 @@ export default function App() {
           );
         })()}
 
-        {/* Tab Controls Navigation bar - Desktop */}
-        <div className="hidden md:flex items-center space-x-1 adaptive-tab-bar border p-1 rounded-lg w-fit shadow-xs transition-all duration-300">
-          <button
-            onClick={() => setActiveTab('report')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
-              activeTab === 'report' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
-            }`}
-            style={activeTab === 'report' ? { backgroundColor: safeThemeColor } : {}}
-          >
-            <ClipboardList className="w-3.5 h-3.5" />
-            Kê khai & Phê duyệt số liệu
-          </button>
-
-          <button
-            onClick={() => setActiveTab('dashboard')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
-              activeTab === 'dashboard' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
-            }`}
-            style={activeTab === 'dashboard' ? { backgroundColor: safeThemeColor } : {}}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            Thống kê & Chỉ số
-          </button>
-          
-          <button
-            onClick={() => setActiveTab('meetings')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
-              activeTab === 'meetings' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
-            }`}
-            style={activeTab === 'meetings' ? { backgroundColor: safeThemeColor } : {}}
-          >
-            <CalendarCheck2 className="w-3.5 h-3.5" />
-            Hội họp & Biên bản AI ✨
-          </button>
-
-          <button
-            onClick={() => setActiveTab('work-reports')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
-              activeTab === 'work-reports' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
-            }`}
-            style={activeTab === 'work-reports' ? { backgroundColor: safeThemeColor } : {}}
-          >
-            <Briefcase className="w-3.5 h-3.5" />
-            Báo cáo & Chỉ đạo công việc 📋
-          </button>
-
-          <button
-            onClick={() => setActiveTab('search')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
-              activeTab === 'search' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
-            }`}
-            style={activeTab === 'search' ? { backgroundColor: safeThemeColor } : {}}
-          >
-            <Search className="w-3.5 h-3.5" />
-            Tìm kiếm nâng cao 🔍
-          </button>
-
-          {/* Menu Admin */}
-          {currentUser.role === 'admin' && (
-            <button
-              onClick={() => {
-                setActiveTab('personnel');
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-bold transition duration-150 cursor-pointer select-none ${
-                activeTab === 'personnel' ? 'shadow-sm text-white font-extrabold' : 'adaptive-text-muted hover:text-slate-900 hover:bg-slate-200/30'
-              }`}
-              style={activeTab === 'personnel' ? { backgroundColor: safeThemeColor } : {}}
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              Admin ⚙️
-            </button>
-          )}
-        </div>
-
-        {/* Tab Content Display */}
+        {/* Tab Content Display (Desktop uses Left Sidebar; Mobile uses Bottom Navigation) */}
         <div className="tab-container relative z-20 animate-fade-in duration-200">
           {activeTab === 'dashboard' && (
             <Dashboard 
@@ -1687,22 +1666,26 @@ export default function App() {
       </div>
 
       {/* Footer credits and information */}
-      <footer className="bg-white border-t border-slate-205 mt-4 md:mt-8 pt-4 pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:py-6 text-center text-slate-500 text-[11px]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-1.5">
-          <p className="font-bold text-slate-700">Ứng dụng Giao ban khoa Cận lâm sàng & Tự động hóa y khoa</p>
+      <footer className="bg-white border-t border-slate-200 mt-4 md:mt-8 pt-4 pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:py-5 text-center md:text-left text-slate-500 text-[11px]">
+        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <p className="font-bold text-slate-700">Ứng dụng Giao ban khoa Cận lâm sàng & Tự động hóa y khoa</p>
+            <p className="text-[10px] text-slate-400">&copy; 2026 Sở Y Tế - Phát triển và lập trình bởi Đội Ngũ Công Nghệ Thông Tin Trung Tâm</p>
+          </div>
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[10px]">
             <span className="flex items-center gap-1">
               <Info className="w-3 h-3 text-slate-400" />
               Công nghệ Gemini-3.5-Flash
             </span>
-            <span className="hidden sm:inline text-slate-205">|</span>
+            <span className="hidden sm:inline text-slate-300">|</span>
             <span>Bảo mật nội bộ bệnh viện cấp độ 2</span>
-            <span className="hidden sm:inline text-slate-205">|</span>
+            <span className="hidden sm:inline text-slate-300">|</span>
             <span>Phiên bản v2.05-Release</span>
           </div>
-          <p className="text-[9px] text-slate-400 mt-2">&copy; 2026 Sở Y Tế - Phát triển và lập trình bởi Đội Ngũ Công Nghệ Thông Tin Trung Tâm</p>
         </div>
       </footer>
+      </div>
+      </div>
 
       {/* Fixed Mobile Bottom Tab Navigation (hidden while actively editing daily report numbers) */}
       {!(activeTab === 'report' && isMobileEditingReport) && (

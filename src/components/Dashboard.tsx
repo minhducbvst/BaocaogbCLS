@@ -1665,11 +1665,11 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
       </div>
 
       {/* Full Detailed Procedure Statistics Table - Repositioned by User Request */}
-      <div id="procedures-statistics-table" className="bg-white p-3.5 sm:p-5 rounded-xl border border-slate-200 space-y-4 shadow-3xs">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-150 pb-3">
+      <div id="procedures-statistics-table" className="bg-white p-3.5 sm:p-5 rounded-xl border border-slate-200 space-y-4 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
           <div className="space-y-1">
-            <h3 className="text-xs font-black text-slate-850 flex items-center gap-1.5 uppercase tracking-wide">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 block animate-pulse" />
+            <h3 className="text-xs font-extrabold text-slate-800 flex items-center gap-2 uppercase tracking-wide">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 block" />
               Bảng thống kê chi tiết chỉ số danh mục kỹ thuật phát sinh
             </h3>
             <p className="text-[10px] text-slate-400 leading-normal flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -1981,22 +1981,22 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
           )}
         </div>
 
-        <div className="hidden md:block overflow-x-auto border-2 border-slate-300 rounded-xl bg-slate-50/10 shadow-sm">
+        <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-xl bg-white shadow-xs">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-900 text-white text-[12px] font-black uppercase tracking-wider divide-x divide-slate-800">
-                {visibleColumns.stt && <th className="px-4 py-3.5 w-14 text-center">STT</th>}
-                {visibleColumns.name && <th className="px-5 py-3.5 text-sm">Danh mục kỹ thuật y khoa</th>}
-                {visibleColumns.category && <th className="px-4 py-3.5 w-36 text-center">Chuyên khoa</th>}
-                {visibleColumns.bh && <th className="px-4 py-3.5 w-32 text-center text-sky-300">Bảo hiểm (BH)</th>}
-                {visibleColumns.nd && <th className="px-4 py-3.5 w-32 text-center text-emerald-300">Dịch vụ (ND)</th>}
-                {visibleColumns.total && <th className="px-5 py-3.5 w-32 text-center bg-slate-900 text-amber-400">Tổng số ca</th>}
-                {visibleColumns.avgPerDay && <th className="px-4 py-3.5 w-36 text-center text-orange-300">Trung bình/ngày</th>}
-                {visibleColumns.change && <th className="px-4 py-3.5 w-36 text-center text-rose-300">Tăng/Giảm (vs. trước)</th>}
-                {visibleColumns.revenue && <th className="px-5 py-3.5 w-42 text-right text-yellow-300">Dự thu phân tích</th>}
+              <tr className="bg-slate-50 text-slate-700 text-[11px] font-bold uppercase tracking-wider border-b border-slate-200 divide-x divide-slate-200/70">
+                {visibleColumns.stt && <th className="px-3.5 py-3 w-12 text-center">STT</th>}
+                {visibleColumns.name && <th className="px-4 py-3 text-xs">Danh mục kỹ thuật y khoa</th>}
+                {visibleColumns.category && <th className="px-3.5 py-3 w-32 text-center">Chuyên khoa</th>}
+                {visibleColumns.bh && <th className="px-3.5 py-3 w-28 text-center text-sky-700">Bảo hiểm (BH)</th>}
+                {visibleColumns.nd && <th className="px-3.5 py-3 w-28 text-center text-teal-700">Dịch vụ (ND)</th>}
+                {visibleColumns.total && <th className="px-4 py-3 w-28 text-center bg-slate-100/70 text-slate-900">Tổng số ca</th>}
+                {visibleColumns.avgPerDay && <th className="px-3.5 py-3 w-32 text-center text-amber-700">TB / ngày</th>}
+                {visibleColumns.change && <th className="px-3.5 py-3 w-32 text-center text-slate-700">Tăng/Giảm</th>}
+                {visibleColumns.revenue && <th className="px-4 py-3 w-40 text-right text-slate-800">Dự thu phân tích</th>}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-150 text-[13px]">
+            <tbody className="divide-y divide-slate-100 text-[13px]">
               {searchedTableData.length === 0 ? (
                 <tr>
                   <td colSpan={Object.values(visibleColumns).filter(Boolean).length} className="text-center py-10 text-sm text-slate-400 font-semibold bg-white italic">
@@ -2052,15 +2052,15 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
                   else if (item.category === 'xetNghiem') catColorClass = "bg-cyan-50 text-cyan-900 border-cyan-300";
 
                   return (
-                    <tr key={item.id} className="hover:bg-slate-50 transition-colors bg-white hover:font-bold divide-x divide-slate-100 text-slate-700">
+                    <tr key={item.id} className="hover:bg-sky-50/40 transition-colors bg-white divide-x divide-slate-100 text-slate-700">
                       {visibleColumns.stt && (
-                        <td className="px-4 py-3 text-center font-mono font-bold text-slate-500">
+                        <td className="px-3.5 py-2.5 text-center font-mono tabular-nums font-semibold text-slate-500">
                           {isHighestIncrease ? (
-                            <span title={`Tăng mạnh nhất`} className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500 text-white text-[11px] font-black leading-none shadow-xs">
+                            <span title={`Tăng mạnh nhất`} className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] font-bold leading-none">
                               ★
                             </span>
                           ) : isHighestDecrease ? (
-                            <span title={`Giảm nhiều nhất`} className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-rose-500 text-white text-[11px] font-black leading-none shadow-xs">
+                            <span title={`Giảm nhiều nhất`} className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-500 text-white text-[10px] font-bold leading-none">
                               ★
                             </span>
                           ) : (
@@ -2069,51 +2069,51 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
                         </td>
                       )}
                       {visibleColumns.name && (
-                        <td className="px-5 py-3.5 font-bold text-slate-900 text-[13.5px] sm:text-[14px]">
+                        <td className="px-4 py-2.5 font-semibold text-slate-900 text-[13px]">
                           {item.name}
                         </td>
                       )}
                       {visibleColumns.category && (
-                        <td className="px-4 py-3 text-center text-slate-650">
-                          <span className={`inline-block px-3 py-1 rounded-md font-black text-[11px] border ${catColorClass}`}>
+                        <td className="px-3.5 py-2.5 text-center text-slate-600">
+                          <span className={`inline-block px-2.5 py-0.5 rounded-md font-bold text-[11px] border ${catColorClass}`}>
                             {categoryInfo?.name || item.category}
                           </span>
                         </td>
                       )}
                       {visibleColumns.bh && (
-                        <td className="px-4 py-3 text-center font-mono font-black text-sm text-sky-700">
+                        <td className="px-3.5 py-2.5 text-center font-mono tabular-nums font-bold text-[13px] text-sky-700">
                           {item.bh || '-'}
                         </td>
                       )}
                       {visibleColumns.nd && (
-                        <td className="px-4 py-3 text-center font-mono font-black text-sm text-emerald-700">
+                        <td className="px-3.5 py-2.5 text-center font-mono tabular-nums font-bold text-[13px] text-teal-700">
                           {item.nd || '-'}
                         </td>
                       )}
                       {visibleColumns.total && (
-                        <td className="px-5 py-3 text-center font-mono font-extrabold text-[14.5px] text-slate-950 bg-slate-50/50">
+                        <td className="px-4 py-2.5 text-center font-mono tabular-nums font-extrabold text-[13.5px] text-slate-900 bg-slate-50/60">
                           {item.total || '-'}
                         </td>
                       )}
                       {visibleColumns.avgPerDay && (
-                        <td className="px-4 py-3 text-center font-mono font-black text-sm text-orange-700 bg-orange-50/15">
+                        <td className="px-3.5 py-2.5 text-center font-mono tabular-nums font-bold text-[13px] text-amber-700 bg-amber-50/20">
                           {item.total === 0 ? '-' : (item.total / Math.max(activeFilteredReports.length, 1)).toLocaleString('vi-VN', { minimumFractionDigits: 0, maximumFractionDigits: 1 })}
                         </td>
                       )}
                       {visibleColumns.change && (
-                        <td className="px-4 py-3 text-center">
+                        <td className="px-3.5 py-2.5 text-center">
                           {prevTotal === 0 && item.total === 0 ? (
-                            <span className="text-[11px] text-slate-400 font-bold">Không phát sinh</span>
+                            <span className="text-[11px] text-slate-400 font-medium">Không phát sinh</span>
                           ) : (
-                            <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-black border ${changeColor}`}>
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${changeColor}`}>
                               <span>{trendIcon}</span>
-                              <span className="font-mono">{changeText}</span>
+                              <span className="font-mono tabular-nums">{changeText}</span>
                             </span>
                           )}
                         </td>
                       )}
                       {visibleColumns.revenue && (
-                        <td className="px-5 py-3 text-right font-mono font-black text-sm text-slate-900">
+                        <td className="px-4 py-2.5 text-right font-mono tabular-nums font-bold text-[13px] text-slate-900">
                           {revenue.toLocaleString('vi-VN')} VNĐ
                         </td>
                       )}
@@ -2201,14 +2201,14 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
       </div>
 
       {/* 3. EXECUTIVE METRICS GRID (KPIs with comparisons) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         
         {/* KPI 1 : Total Clinical procedures */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-3xs hover:border-slate-350 transition relative overflow-hidden flex flex-col justify-between min-h-[105px]">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-sky-300 transition relative overflow-hidden flex flex-col justify-between min-h-[108px]">
           <div className="flex items-start justify-between">
             <div className="space-y-0.5">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">TỔNG LƯỢT CHỈ SỐ</p>
-              <h4 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight font-mono">
+              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">TỔNG LƯỢT CHỈ SỐ</p>
+              <h4 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight font-mono tabular-nums">
                 {currentStats.grandTotal.toLocaleString()}
               </h4>
             </div>
@@ -2238,13 +2238,13 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
         </div>
 
         {/* KPI 2 : BHYT Case mix counts */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-3xs hover:border-slate-350 transition relative overflow-hidden flex flex-col justify-between min-h-[105px]">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-emerald-300 transition relative overflow-hidden flex flex-col justify-between min-h-[108px]">
           <div className="flex items-start justify-between">
             <div className="space-y-0.5">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">BẢO HIỂM Y TẾ (BHYT)</p>
-              <h4 className="text-xl sm:text-2xl font-black text-emerald-800 tracking-tight font-mono">
+              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">BẢO HIỂM Y TẾ (BHYT)</p>
+              <h4 className="text-xl sm:text-2xl font-extrabold text-emerald-700 tracking-tight font-mono tabular-nums">
                 {currentStats.totalBh.toLocaleString()}
-                <span className="text-[11px] font-bold text-slate-400 ml-1.5">
+                <span className="text-[11px] font-semibold text-slate-400 ml-1.5">
                   ({currentStats.grandTotal > 0 ? Math.round((currentStats.totalBh / currentStats.grandTotal) * 100) : 0}%)
                 </span>
               </h4>
@@ -2275,13 +2275,13 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
         </div>
 
         {/* KPI 3 : ND (Ngoài dịch vụ / Thu phí) */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-3xs hover:border-slate-350 transition relative overflow-hidden flex flex-col justify-between min-h-[105px]">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-amber-300 transition relative overflow-hidden flex flex-col justify-between min-h-[108px]">
           <div className="flex items-start justify-between">
             <div className="space-y-0.5">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">NGOÀI DỊCH VỤ (ND)</p>
-              <h4 className="text-xl sm:text-2xl font-black text-amber-700 tracking-tight font-mono">
+              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">NGOÀI DỊCH VỤ (ND)</p>
+              <h4 className="text-xl sm:text-2xl font-extrabold text-amber-700 tracking-tight font-mono tabular-nums">
                 {currentStats.totalNd.toLocaleString()}
-                <span className="text-[11px] font-bold text-slate-400 ml-1.5">
+                <span className="text-[11px] font-semibold text-slate-400 ml-1.5">
                   ({currentStats.grandTotal > 0 ? Math.round((currentStats.totalNd / currentStats.grandTotal) * 100) : 0}%)
                 </span>
               </h4>
@@ -2312,11 +2312,11 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
         </div>
 
         {/* KPI 4 : Expected clinical billing ESTIMATE (Revenue equivalent) */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-3xs hover:border-slate-350 transition relative overflow-hidden flex flex-col justify-between min-h-[105px]">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs hover:border-sky-300 transition relative overflow-hidden flex flex-col justify-between min-h-[108px]">
           <div className="flex items-start justify-between">
             <div className="space-y-0.5">
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">ƯỚC TÍN DOANH VỤ KỸ THUẬT</p>
-              <h4 className="text-[15px] sm:text-[16px] font-black text-slate-905 tracking-tight font-sans line-clamp-1">
+              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">ƯỚC TÍNH DOANH VỤ KỸ THUẬT</p>
+              <h4 className="text-[15px] sm:text-[16px] font-extrabold text-slate-900 tracking-tight font-mono tabular-nums line-clamp-1">
                 {formatCurrency(currentStats.totalRevenues)}
               </h4>
             </div>
@@ -2484,7 +2484,7 @@ export default function Dashboard({ reports, procedures, latestReportDateWithDat
           <div className="h-56 sm:h-68 w-full mt-2">
             {!previousStats ? (
               <div className="flex flex-col items-center justify-center h-full text-slate-400 text-xs border border-dashed border-slate-200 rounded-lg p-6 bg-slate-50/50 text-center">
-                <Info className="w-6 h-6 text-slate-300 mb-2 animate-pulse" />
+                <Info className="w-6 h-6 text-slate-300 mb-2" />
                 Vui lòng chọn khoảng thời gian rộng hơn để so sánh dữ liệu với chu kỳ trước.
               </div>
             ) : (

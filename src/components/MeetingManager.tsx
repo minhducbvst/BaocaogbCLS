@@ -973,7 +973,7 @@ export default function MeetingManager({
                   <Sparkles className="w-3.5 h-3.5 text-amber-500" />
                   Dự thảo Biên bản AI
                   {activeMeeting.minutes && (
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
                   )}
                 </button>
               </div>
@@ -1745,7 +1745,7 @@ export default function MeetingManager({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gradient-to-r from-indigo-50 via-slate-50 to-indigo-50/40 p-3.5 rounded-xl border border-indigo-100">
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-1.5">
-                        <Sparkles className="w-4 h-4 text-amber-500 animate-pulse shrink-0" />
+                        <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
                         <h4 className="text-xs font-black text-indigo-950 uppercase tracking-wide">
                           Dự Thảo Biên Bản Giao Ban Bệnh Viện Tự Động
                         </h4>

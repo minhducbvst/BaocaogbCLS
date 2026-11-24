@@ -403,7 +403,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
       case 'reviewed':
         return { text: 'Đã phản hồi', bg: 'bg-blue-100 text-blue-800 border-blue-250' };
       case 'processing':
-        return { text: 'Đang thực hiện', bg: 'bg-indigo-100 text-indigo-800 border-indigo-250 animate-pulse' };
+        return { text: 'Đang thực hiện', bg: 'bg-sky-50 text-sky-700 border-sky-200' };
       case 'approved':
         return { text: 'Đã hoàn thành', bg: 'bg-emerald-100 text-emerald-800 border-emerald-250 font-bold' };
       case 'rejected':
@@ -743,9 +743,9 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                   <button
                     type="button"
                     onClick={(e) => handleDeleteReport(selectedReport.id, e)}
-                    className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-xs font-black rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 hover:border-rose-300 transition cursor-pointer shadow-3xs"
+                    className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 hover:border-rose-300 transition cursor-pointer shadow-3xs"
                   >
-                    <Trash2 className="w-3.5 h-3.5 animate-pulse" />
+                    <Trash2 className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Xóa ý kiến</span>
                   </button>
                 )}
@@ -829,7 +829,7 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                   </div>
                 ) : (
                   <div className="py-4 text-center">
-                    <Activity className="w-5 h-5 text-slate-350 mx-auto mb-1.5 animate-pulse" />
+                    <Activity className="w-5 h-5 text-slate-300 mx-auto mb-1.5" />
                     <p className="text-[11px] font-semibold text-slate-500">Chưa có chỉ đạo hành chính cho việc này.</p>
                     {isLeadership && (
                       <p className="text-[10px] text-slate-450 mt-0.5">Bấm nút "Ban hành chỉ đạo" bên dưới để nhập kết luận chỉ thị của bạn.</p>
@@ -881,12 +881,12 @@ export default function WorkReportManager({ currentUser, systemSettings }: WorkR
                   <div className="bg-white border border-slate-200 p-3 rounded-lg space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[9.5px] font-black uppercase text-slate-550 tracking-wider">Trạng thái công việc hành chính:</span>
-                      <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                         selectedReport.assignedTask.progress === 'completed' 
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold' 
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
                           : selectedReport.assignedTask.progress === 'in_progress'
-                          ? 'bg-indigo-100 text-indigo-800 border border-indigo-200 font-extrabold animate-pulse'
-                          : 'bg-slate-100 text-slate-800 border border-slate-200'
+                          ? 'bg-sky-50 text-sky-700 border border-sky-200'
+                          : 'bg-slate-100 text-slate-700 border border-slate-200'
                       }`}>
                         {getProgressLabel(selectedReport.assignedTask.progress)}
                       </span>

@@ -619,36 +619,36 @@ export default function SearchManager({
         <div className="lg:col-span-8 space-y-4">
           
           {/* Quick Metrics from search context */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 bg-slate-900 text-white rounded-xl p-2.5 sm:p-3 shadow-md">
-            <div className="flex items-center gap-2 p-1.5 border-r border-b sm:border-b-0 border-slate-800">
-              <TrendingUp className="w-5 h-5 text-indigo-400 shrink-0" />
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 bg-slate-900 text-white rounded-xl p-2.5 sm:p-3.5 border border-slate-800 shadow-xs">
+            <div className="flex items-center gap-2.5 p-1.5 border-r border-b sm:border-b-0 border-slate-800">
+              <TrendingUp className="w-5 h-5 text-sky-400 shrink-0" />
               <div>
-                <span className="text-[9px] text-slate-400 block uppercase font-bold">Tổng kết quả</span>
-                <span className="text-sm font-mono font-bold leading-none">{statsSummary.totalResults}</span>
+                <span className="text-[9.5px] text-slate-400 block uppercase font-bold">Tổng kết quả</span>
+                <span className="text-sm font-mono tabular-nums font-bold leading-none">{statsSummary.totalResults}</span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 p-1.5 border-b sm:border-b-0 sm:border-r border-slate-800">
+            <div className="flex items-center gap-2.5 p-1.5 border-b sm:border-b-0 sm:border-r border-slate-800">
               <FileText className="w-5 h-5 text-emerald-400 shrink-0" />
               <div>
-                <span className="text-[9px] text-slate-400 block uppercase font-bold">Báo cáo số liệu</span>
-                <span className="text-sm font-mono font-bold leading-none">{statsSummary.reportCount}</span>
+                <span className="text-[9.5px] text-slate-400 block uppercase font-bold">Báo cáo số liệu</span>
+                <span className="text-sm font-mono tabular-nums font-bold leading-none">{statsSummary.reportCount}</span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 p-1.5 border-r border-slate-800">
-              <CalendarDays className="w-5 h-5 text-purple-400 shrink-0" />
+            <div className="flex items-center gap-2.5 p-1.5 border-r border-slate-800">
+              <CalendarDays className="w-5 h-5 text-indigo-400 shrink-0" />
               <div>
-                <span className="text-[9px] text-slate-400 block uppercase font-bold">Biên bản họp</span>
-                <span className="text-sm font-mono font-bold leading-none">{statsSummary.meetingCount}</span>
+                <span className="text-[9.5px] text-slate-400 block uppercase font-bold">Biên bản họp</span>
+                <span className="text-sm font-mono tabular-nums font-bold leading-none">{statsSummary.meetingCount}</span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 p-1.5">
+            <div className="flex items-center gap-2.5 p-1.5">
               <Activity className="w-5 h-5 text-cyan-400 shrink-0" />
               <div>
-                <span className="text-[9px] text-slate-400 block uppercase font-bold">Tổng ca khám</span>
-                <span className="text-sm font-mono font-bold leading-none">{statsSummary.totalCasesCombined}</span>
+                <span className="text-[9.5px] text-slate-400 block uppercase font-bold">Tổng ca khám</span>
+                <span className="text-sm font-mono tabular-nums font-bold leading-none">{statsSummary.totalCasesCombined}</span>
               </div>
             </div>
           </div>

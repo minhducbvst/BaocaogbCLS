@@ -568,6 +568,7 @@ let systemSettings = {
   googleTokenRefreshedAt: 0,
   telegramBotToken: "",
   telegramChatId: "",
+  telegramInteractiveEnabled: true,
   bannerStyle: "cover",
   bannerPosition: "center",
   bannerOverlayOpacity: 0.7,
@@ -817,6 +818,9 @@ app.post("/api/settings", (req, res) => {
     }
   }
 
+  const prevTelegramToken = String((systemSettings as any).telegramBotToken || "").trim();
+  const prevTelegramInteractive = (systemSettings as any).telegramInteractiveEnabled !== false;
+
   systemSettings = {
     ...systemSettings,
     ...newSettings
@@ -828,6 +832,12 @@ app.post("/api/settings", (req, res) => {
   }
   if (!systemSettings.googleClientId) {
     systemSettings.googleClientId = "1067215171120-g7a7fge4vbe050m3oabm896v1k6g6m2f.apps.googleusercontent.com";
+  }
+
+  const nextTelegramToken = String((systemSettings as any).telegramBotToken || "").trim();
+  const nextTelegramInteractive = (systemSettings as any).telegramInteractiveEnabled !== false;
+  if (prevTelegramToken !== nextTelegramToken || prevTelegramInteractive !== nextTelegramInteractive) {
+    refreshTelegramBotPolling();
   }
 
   const newLog = {
@@ -2759,10 +2769,15 @@ app.post("/api/sheets/sync", async (req, res) => {
     activeToken = accessToken;
   }
 
-  const cleanToken = String(activeToken || "").trim().replace(/^Bearer\s+/i, "");
+  let cleanToken = String(activeToken || "").trim().replace(/^Bearer\s+/i, "");
   const cleanAppsScriptUrl = String(appsScriptUrl || (systemSettings as any).googleAppsScriptUrl || "").trim();
+  const hasRefreshCreds = !!(
+    (systemSettings as any).googleRefreshToken &&
+    systemSettings.googleClientId &&
+    (systemSettings as any).googleClientSecret
+  );
 
-  if (!cleanToken && !cleanAppsScriptUrl) {
+  if (!cleanToken && !cleanAppsScriptUrl && !hasRefreshCreds) {
     return res.status(400).json({ error: "Thiếu Access Token hoặc Google Apps Script Webhook URL. Vui lòng kết nối tài khoản Google hoặc cấu hình Webhook." });
   }
 
@@ -2804,11 +2819,29 @@ app.post("/api/sheets/sync", async (req, res) => {
   setImmediate(async () => {
     try {
       job.status = 'processing';
-      job.progress = cleanAppsScriptUrl && !cleanToken
+      job.progress = cleanAppsScriptUrl && !cleanToken && !hasRefreshCreds
         ? 'Đang kết nối Google Apps Script Webhook...'
         : 'Đang xác thực tài khoản Google & kiểm tra quyền truy cập...';
       job.percent = 10;
       activeSyncJobs.set(jobId, { ...job });
+
+      if (!cleanToken && hasRefreshCreds) {
+        try {
+          const refreshed = await getFreshAccessToken(
+            systemSettings.googleClientId,
+            (systemSettings as any).googleClientSecret,
+            (systemSettings as any).googleRefreshToken
+          );
+          if (refreshed) {
+            cleanToken = refreshed;
+            systemSettings.googleAccessToken = refreshed;
+            systemSettings.googleTokenRefreshedAt = Date.now();
+            saveDocument("settings", "global", systemSettings);
+          }
+        } catch (refreshErr: any) {
+          console.log("[Sheets API Sync] Refresh token error:", refreshErr?.message || refreshErr);
+        }
+      }
 
       let existingSheetTitles: string[] = [];
       let sheetsList: any[] = [];
@@ -2817,11 +2850,34 @@ app.post("/api/sheets/sync", async (req, res) => {
       if (!useAppsScript) {
         // 1. Fetch spreadsheet metadata to check access token AND verify sheet existence
         const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties`;
-        const metaResponse = await googleFetch(metaUrl, {
+        let metaResponse = await googleFetch(metaUrl, {
           headers: {
             "Authorization": `Bearer ${cleanToken}`
           }
         });
+
+        if (metaResponse.status === 401 && hasRefreshCreds) {
+          try {
+            const refreshed = await getFreshAccessToken(
+              systemSettings.googleClientId,
+              (systemSettings as any).googleClientSecret,
+              (systemSettings as any).googleRefreshToken
+            );
+            if (refreshed) {
+              cleanToken = refreshed;
+              systemSettings.googleAccessToken = refreshed;
+              systemSettings.googleTokenRefreshedAt = Date.now();
+              saveDocument("settings", "global", systemSettings);
+              metaResponse = await googleFetch(metaUrl, {
+                headers: {
+                  "Authorization": `Bearer ${cleanToken}`
+                }
+              });
+            }
+          } catch (refreshErr: any) {
+            console.log("[Sheets API Sync] Retry refresh token error:", refreshErr?.message || refreshErr);
+          }
+        }
 
         if (!metaResponse.ok) {
           if (metaResponse.status === 401 && cleanAppsScriptUrl) {
@@ -4138,31 +4194,251 @@ async function autoRefreshGoogleTokenIfNeeded(): Promise<void> {
   });
 }
 
-async function sendTelegramMessage(botToken: string, chatId: string, message: string) {
-  const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: message,
-      parse_mode: "HTML"
-    })
-  });
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`Telegram API Error: ${text}`);
-  }
-  return await response.json();
+function escapeTelegramHtml(input: any): string {
+  return String(input ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
-function formatTelegramReportMessage(report: any, dateStr: string): string {
-  const dateParts = dateStr.split("-");
-  const formattedDate = dateParts.length === 3 ? `${dateParts[2]}/${dateParts[1]}/${dateParts[0]}` : dateStr;
+function getAllowedTelegramChatIds(): string[] {
+  const raw = String((systemSettings as any).telegramChatId || process.env.TELEGRAM_CHAT_ID || "").trim();
+  if (!raw) return [];
+  return raw
+    .split(/[\s,;]+/)
+    .map((id) => id.trim())
+    .filter(Boolean);
+}
 
-  let message = `📊 <b>BÁO CÁO GIAO BAN SỐ LIỆU SỬ DỤNG AI</b>\n`;
-  message += `📅 <b>Ngày báo cáo:</b> ${formattedDate}\n`;
-  message += `👤 <b>Đồng bộ từ:</b> ${report.submittedBy || "Hệ thống tự động"}\n`;
+function isAuthorizedTelegramChat(chatId: string | number | undefined): boolean {
+  if (chatId === undefined || chatId === null) return false;
+  const allowed = getAllowedTelegramChatIds();
+  if (allowed.length === 0) return false;
+  return allowed.includes(String(chatId).trim());
+}
+
+function splitTelegramMessage(text: string, maxLen = 3900): string[] {
+  if (text.length <= maxLen) return [text];
+  const chunks: string[] = [];
+  const lines = text.split("\n");
+  let current = "";
+  for (const line of lines) {
+    if ((current + (current ? "\n" : "") + line).length > maxLen) {
+      if (current) {
+        chunks.push(current);
+        current = "";
+      }
+      if (line.length > maxLen) {
+        for (let i = 0; i < line.length; i += maxLen) {
+          chunks.push(line.slice(i, i + maxLen));
+        }
+      } else {
+        current = line;
+      }
+    } else {
+      current = current ? `${current}\n${line}` : line;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.length > 0 ? chunks : [text.slice(0, maxLen)];
+}
+
+async function sendTelegramMessage(
+  botToken: string,
+  chatId: string | number,
+  message: string,
+  options?: {
+    replyMarkup?: any;
+    replyToMessageId?: number;
+    disableWebPagePreview?: boolean;
+  }
+) {
+  const rawTargets = String(chatId || "").trim();
+  const targets = rawTargets
+    .split(/[\s,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  if (targets.length === 0) {
+    throw new Error("Thiếu Telegram Chat ID.");
+  }
+
+  const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
+  const chunks = splitTelegramMessage(message);
+  let lastResult: any = null;
+
+  for (const targetChatId of targets) {
+    for (let i = 0; i < chunks.length; i++) {
+      const isFirst = i === 0;
+      const isLast = i === chunks.length - 1;
+      const payload: any = {
+        chat_id: targetChatId,
+        text: chunks[i],
+        parse_mode: "HTML",
+        disable_web_page_preview: options?.disableWebPagePreview ?? true
+      };
+      if (isFirst && options?.replyToMessageId) {
+        payload.reply_to_message_id = options.replyToMessageId;
+      }
+      if (isLast && options?.replyMarkup) {
+        payload.reply_markup = options.replyMarkup;
+      }
+
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        throw new Error(`Telegram API Error: ${text}`);
+      }
+      lastResult = await response.json();
+    }
+  }
+  return lastResult;
+}
+
+async function answerTelegramCallbackQuery(
+  botToken: string,
+  callbackQueryId: string,
+  text?: string,
+  showAlert: boolean = false
+) {
+  try {
+    await fetch(`https://api.telegram.org/bot${botToken}/answerCallbackQuery`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        callback_query_id: callbackQueryId,
+        text: text ? String(text).slice(0, 190) : undefined,
+        show_alert: showAlert
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+  } catch (err) {
+    console.warn("[Telegram] answerCallbackQuery failed:", (err as any)?.message || err);
+  }
+}
+
+async function registerTelegramBotCommands(botToken: string) {
+  try {
+    const commands = [
+      { command: "baocao", description: "Gửi lại số liệu giao ban (hoặc /baocao 24/11/2026)" },
+      { command: "guilai", description: "Gửi lại báo cáo số liệu giao ban gần nhất" },
+      { command: "dongbo", description: "Đồng bộ lại từ Google Sheet & gửi báo cáo" },
+      { command: "trangthai", description: "Xem trạng thái báo cáo hôm nay & hôm qua" },
+      { command: "tuan", description: "Tổng hợp số liệu 7 ngày gần nhất" },
+      { command: "thang", description: "Tổng hợp số liệu tháng hiện tại" },
+      { command: "help", description: "Hướng dẫn các lệnh tra cứu & gửi lại số liệu" },
+      { command: "chatid", description: "Xem ID nhóm / cuộc trò chuyện hiện tại" }
+    ];
+
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/setMyCommands`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ commands }),
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!res.ok) {
+      const errTxt = await res.text();
+      console.warn("[Telegram] setMyCommands warning:", errTxt);
+    }
+  } catch (err) {
+    console.warn("[Telegram] Failed to register commands:", (err as any)?.message || err);
+  }
+}
+
+function getVietnamDateParts(offsetDays = 0) {
+  const vnTime = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }));
+  if (offsetDays !== 0) {
+    vnTime.setDate(vnTime.getDate() + offsetDays);
+  }
+  const y = vnTime.getFullYear();
+  const m = String(vnTime.getMonth() + 1).padStart(2, "0");
+  const d = String(vnTime.getDate()).padStart(2, "0");
+  return {
+    dateStr: `${y}-${m}-${d}`,
+    year: y,
+    month: vnTime.getMonth() + 1,
+    day: vnTime.getDate()
+  };
+}
+
+function formatDateDDMMYYYY(dateStr: string): string {
+  const parts = String(dateStr || "").split("-");
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : dateStr;
+}
+
+function buildReportInlineKeyboard(dateStr: string) {
+  const formattedDate = formatDateDDMMYYYY(dateStr);
+  return {
+    inline_keyboard: [
+      [
+        { text: "📆 Hôm nay", callback_data: "tg_report:today" },
+        { text: "📅 Hôm qua", callback_data: "tg_report:yesterday" },
+        { text: "📊 Gần nhất", callback_data: "tg_report:latest" }
+      ],
+      [
+        { text: `🔄 Đồng bộ Sheet (${formattedDate})`, callback_data: `tg_sync:${dateStr}` },
+        { text: "📌 Trạng thái", callback_data: "tg_status" }
+      ],
+      [
+        { text: "📈 7 ngày", callback_data: "tg_week" },
+        { text: "🗓️ Tháng này", callback_data: "tg_month" },
+        { text: "❓ Hướng dẫn", callback_data: "tg_help" }
+      ]
+    ]
+  };
+}
+
+function buildHelpInlineKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: "📊 Gửi lại số liệu gần nhất", callback_data: "tg_report:latest" },
+        { text: "📅 Số liệu hôm qua", callback_data: "tg_report:yesterday" }
+      ],
+      [
+        { text: "📆 Số liệu hôm nay", callback_data: "tg_report:today" },
+        { text: "🔄 Đồng bộ GSheet hôm qua", callback_data: "tg_sync:yesterday" }
+      ],
+      [
+        { text: "📌 Trạng thái", callback_data: "tg_status" },
+        { text: "📈 Tổng hợp 7 ngày", callback_data: "tg_week" },
+        { text: "🗓️ Tháng này", callback_data: "tg_month" }
+      ]
+    ]
+  };
+}
+
+function formatTelegramReportMessage(
+  report: any,
+  dateStr: string,
+  options?: {
+    titleOverride?: string;
+    footerOverride?: string;
+    requestedBy?: string;
+  }
+): string {
+  const formattedDate = formatDateDDMMYYYY(dateStr);
+  const titleText = escapeTelegramHtml(options?.titleOverride || "BÁO CÁO GIAO BAN SỐ LIỆU Y KHOA");
+
+  let statusLabel = "📝 Bản nháp";
+  if (report?.status === "approved") statusLabel = "✅ Đã phê duyệt";
+  else if (report?.status === "pending") statusLabel = "⏳ Chờ phê duyệt";
+
+  let message = `📊 <b>${titleText}</b>\n`;
+  message += `📅 <b>Ngày báo cáo:</b> ${escapeTelegramHtml(formattedDate)}\n`;
+  message += `📌 <b>Trạng thái:</b> ${statusLabel}\n`;
+  message += `👤 <b>Nguồn / Người lập:</b> ${escapeTelegramHtml(report?.submittedBy || "Hệ thống tự động")}\n`;
+  if (report?.approvedBy) {
+    message += `✍️ <b>Phê duyệt:</b> ${escapeTelegramHtml(report.approvedBy)}\n`;
+  }
+  if (options?.requestedBy) {
+    message += `💬 <b>Phản hồi yêu cầu của:</b> ${escapeTelegramHtml(options.requestedBy)}\n`;
+  }
   message += `━━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
   const categories: { [key: string]: { label: string; items: any[] } } = {
@@ -4170,27 +4446,35 @@ function formatTelegramReportMessage(report: any, dateStr: string): string {
     noiSoi: { label: "👁️ NỘI SOI", items: [] },
     xQuang: { label: "🩻 X-QUANG & CLVT", items: [] },
     dienTim: { label: "📈 ĐIỆN TIM & LHN", items: [] },
-    xetNghiem: { label: "🧪 XÉT NGHIỆM", items: [] }
+    xetNghiem: { label: "🧪 XÉT NGHIỆM", items: [] },
+    other: { label: "📋 CHỈ TIÊU KHÁC", items: [] }
   };
 
-  const items = report.items || [];
+  const items = report?.items || [];
   let totalBhAll = 0;
   let totalNdAll = 0;
 
   items.forEach((item: any) => {
-    totalBhAll += item.bh || 0;
-    totalNdAll += item.nd || 0;
+    const bh = Number(item?.bh) || 0;
+    const nd = Number(item?.nd) || 0;
+    totalBhAll += bh;
+    totalNdAll += nd;
 
-    if (item.id.startsWith("sieuAm_")) {
+    const cat = String(item?.category || "");
+    const itemId = String(item?.id || "");
+
+    if (cat === "sieuAm" || itemId.startsWith("sieuAm_")) {
       categories.sieuAm.items.push(item);
-    } else if (item.id.startsWith("noiSoi_")) {
+    } else if (cat === "noiSoi" || itemId.startsWith("noiSoi_")) {
       categories.noiSoi.items.push(item);
-    } else if (item.id.startsWith("xQuang_")) {
+    } else if (cat === "xQuang" || itemId.startsWith("xQuang_")) {
       categories.xQuang.items.push(item);
-    } else if (item.id.startsWith("dienTim_")) {
+    } else if (cat === "dienTimLHN" || cat === "dienTim" || itemId.startsWith("dienTim_")) {
       categories.dienTim.items.push(item);
-    } else if (item.id.startsWith("xetNghiem_")) {
+    } else if (cat === "xetNghiem" || itemId.startsWith("xetNghiem_")) {
       categories.xetNghiem.items.push(item);
+    } else {
+      categories.other.items.push(item);
     }
   });
 
@@ -4201,13 +4485,13 @@ function formatTelegramReportMessage(report: any, dateStr: string): string {
     let catLines = "";
 
     cat.items.forEach((item) => {
-      const bh = item.bh || 0;
-      const nd = item.nd || 0;
+      const bh = Number(item?.bh) || 0;
+      const nd = Number(item?.nd) || 0;
       catBh += bh;
       catNd += nd;
 
       if (bh > 0 || nd > 0) {
-        catLines += `  • ${item.name}: <b>${bh + nd}</b> ca `;
+        catLines += `  • ${escapeTelegramHtml(item?.name || item?.id || "Chỉ tiêu")}: <b>${bh + nd}</b> ca `;
         if (bh > 0 && nd > 0) {
           catLines += `<i>(BH: ${bh}, ND: ${nd})</i>`;
         } else if (bh > 0) {
@@ -4226,11 +4510,16 @@ function formatTelegramReportMessage(report: any, dateStr: string): string {
     }
   });
 
+  if (totalBhAll + totalNdAll === 0) {
+    message += `<i>Chưa phát sinh ca thực hiện nào cho ngày ${escapeTelegramHtml(formattedDate)}.</i>\n\n`;
+  }
+
   message += `━━━━━━━━━━━━━━━━━━━━━━\n`;
   message += `📈 <b>TỔNG CỘNG TOÀN KHOA:</b> <b>${totalBhAll + totalNdAll}</b> ca thực hiện\n`;
   message += `  - Bảo hiểm Y tế (BH): <b>${totalBhAll}</b> ca\n`;
   message += `  - Ngoài định mức / Dịch vụ (ND): <b>${totalNdAll}</b> ca\n\n`;
-  message += `🔔 <i>Hệ thống báo cáo tự động lúc 12:00 hàng ngày. Không cần mở ứng dụng.</i>`;
+  const defaultFooter = options?.footerOverride || "💡 Có thể nhấn nút bên dưới hoặc nhắn /baocao, /dongbo để tra cứu nhanh.";
+  message += `🔔 <i>${escapeTelegramHtml(defaultFooter)}</i>`;
 
   return message;
 }
@@ -4688,8 +4977,12 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
 
     if (botToken && chatId) {
       console.log(`[Auto-Sync] Đang gửi báo cáo Telegram ngày ${targetDateStr}...`);
-      const tgMsg = formatTelegramReportMessage(finalReport, targetDateStr);
-      await sendTelegramMessage(botToken, chatId, tgMsg);
+      const tgMsg = formatTelegramReportMessage(finalReport, targetDateStr, {
+        footerOverride: `Hệ thống báo cáo tự động lúc ${settings.autoSyncTime || "12:00"} hàng ngày • Có thể yêu cầu gửi lại bằng lệnh /baocao`
+      });
+      await sendTelegramMessage(botToken, chatId, tgMsg, {
+        replyMarkup: buildReportInlineKeyboard(targetDateStr)
+      });
       console.log("[Auto-Sync] Báo cáo Telegram đã gửi thành công.");
     } else {
       console.log("[Auto-Sync] Chưa cấu hình Telegram Bot Token hoặc Chat ID. Bỏ qua gửi báo cáo.");
@@ -4754,6 +5047,852 @@ app.get("/api/sheets/auto-sync-cron", async (req, res) => {
   const result = await runAutomatedSyncAndReport(date as string | undefined, referer, forceOverwrite);
   // Always return 200 OK so that external cron-job.org scheduler doesn't disable the cron job due to temporary API failures or configuration issues
   res.status(200).json(result);
+});
+
+// 8b. Two-Way Interactive Telegram Bot Responder (Polling + Webhook + Admin Actions)
+function normalizeVietnameseText(input: string): string {
+  return String(input || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .trim();
+}
+
+function reportHasNonZeroData(report: any): boolean {
+  if (!report || !Array.isArray(report.items)) return false;
+  return report.items.some((it: any) => (Number(it?.bh) || 0) > 0 || (Number(it?.nd) || 0) > 0);
+}
+
+function getReportTotals(report: any): { bh: number; nd: number; total: number } {
+  const items = Array.isArray(report?.items) ? report.items : [];
+  let bh = 0;
+  let nd = 0;
+  for (const it of items) {
+    bh += Number(it?.bh) || 0;
+    nd += Number(it?.nd) || 0;
+  }
+  return { bh, nd, total: bh + nd };
+}
+
+function parseRequestedDateFromTelegramText(rawText: string): { dateStr: string; isKeyword: boolean } | null {
+  const text = String(rawText || "").trim();
+  const norm = normalizeVietnameseText(text);
+
+  // YYYY-MM-DD
+  const isoMatch = text.match(/\b(20\d{2})-(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])\b/);
+  if (isoMatch) {
+    const y = isoMatch[1];
+    const m = isoMatch[2].padStart(2, "0");
+    const d = isoMatch[3].padStart(2, "0");
+    return { dateStr: `${y}-${m}-${d}`, isKeyword: false };
+  }
+
+  // DD/MM/YYYY or DD-MM-YYYY
+  const dmyMatch = text.match(/\b(0?[1-9]|[12]\d|3[01])[\/\-](0?[1-9]|1[0-2])[\/\-](20\d{2})\b/);
+  if (dmyMatch) {
+    const d = dmyMatch[1].padStart(2, "0");
+    const m = dmyMatch[2].padStart(2, "0");
+    const y = dmyMatch[3];
+    return { dateStr: `${y}-${m}-${d}`, isKeyword: false };
+  }
+
+  // DD/MM (current VN year)
+  const dmMatch = text.match(/\b(0?[1-9]|[12]\d|3[01])[\/\-](0?[1-9]|1[0-2])\b/);
+  if (dmMatch) {
+    const currentYear = getVietnamDateParts(0).year;
+    const d = dmMatch[1].padStart(2, "0");
+    const m = dmMatch[2].padStart(2, "0");
+    return { dateStr: `${currentYear}-${m}-${d}`, isKeyword: false };
+  }
+
+  if (/\b(hom nay|hien tai|today|ngay nay)\b/.test(norm)) {
+    return { dateStr: getVietnamDateParts(0).dateStr, isKeyword: true };
+  }
+  if (/\b(hom qua|yesterday|ngay qua)\b/.test(norm)) {
+    return { dateStr: getVietnamDateParts(-1).dateStr, isKeyword: true };
+  }
+  if (/\b(hom kia|2 ngay truoc)\b/.test(norm)) {
+    return { dateStr: getVietnamDateParts(-2).dateStr, isKeyword: true };
+  }
+
+  return null;
+}
+
+function findBestReportForTelegram(preferredDateStr?: string | null): { report: any | null; resolvedDate: string; fallbackNote?: string } {
+  if (preferredDateStr) {
+    const exact = reports.find((r) => r.date === preferredDateStr);
+    if (exact) {
+      return { report: exact, resolvedDate: preferredDateStr };
+    }
+    return { report: null, resolvedDate: preferredDateStr };
+  }
+
+  const todayStr = getVietnamDateParts(0).dateStr;
+  const yesterdayStr = getVietnamDateParts(-1).dateStr;
+
+  const todayRep = reports.find((r) => r.date === todayStr);
+  if (todayRep && reportHasNonZeroData(todayRep)) {
+    return { report: todayRep, resolvedDate: todayStr };
+  }
+
+  const yesterdayRep = reports.find((r) => r.date === yesterdayStr);
+  if (yesterdayRep && reportHasNonZeroData(yesterdayRep)) {
+    return {
+      report: yesterdayRep,
+      resolvedDate: yesterdayStr,
+      fallbackNote: `Hôm nay (${formatDateDDMMYYYY(todayStr)}) chưa có số liệu phát sinh, hiển thị số liệu ngày gần nhất (${formatDateDDMMYYYY(yesterdayStr)}).`
+    };
+  }
+
+  const sortedDesc = [...reports].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const latestWithData = sortedDesc.find((r) => reportHasNonZeroData(r)) || sortedDesc[0] || null;
+  if (latestWithData) {
+    return {
+      report: latestWithData,
+      resolvedDate: latestWithData.date,
+      fallbackNote: `Hiển thị báo cáo giao ban gần nhất hiện có (${formatDateDDMMYYYY(latestWithData.date)}).`
+    };
+  }
+
+  return { report: null, resolvedDate: todayStr };
+}
+
+function recordTelegramAuditLog(actor: string, action: string, details: string) {
+  try {
+    const logId = "log_tg_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+    const newLog = {
+      id: logId,
+      actor,
+      action,
+      details,
+      timestamp: new Date().toISOString()
+    };
+    serverAuditLogs.unshift(newLog);
+    saveDocument("auditLogs", logId, newLog);
+  } catch (err) {
+    console.warn("[Telegram] Failed to save audit log:", (err as any)?.message || err);
+  }
+}
+
+async function sendTelegramReportForTarget(
+  botToken: string,
+  targetChatId: string | number,
+  options: {
+    requestedDateStr?: string | null;
+    mode?: "exact_or_latest" | "latest";
+    requestedBy?: string;
+    replyToMessageId?: number;
+  }
+) {
+  const { report, resolvedDate, fallbackNote } =
+    options.mode === "latest"
+      ? (() => {
+          const sortedDesc = [...reports].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+          const best = sortedDesc.find((r) => reportHasNonZeroData(r)) || sortedDesc[0] || null;
+          return {
+            report: best,
+            resolvedDate: best?.date || getVietnamDateParts(0).dateStr,
+            fallbackNote: best ? `Báo cáo giao ban gần nhất (${formatDateDDMMYYYY(best.date)})` : undefined
+          };
+        })()
+      : findBestReportForTelegram(options.requestedDateStr);
+
+  if (!report) {
+    const formattedDate = formatDateDDMMYYYY(resolvedDate);
+    await sendTelegramMessage(
+      botToken,
+      targetChatId,
+      `ℹ️ <b>Chưa có số liệu giao ban ngày ${escapeTelegramHtml(formattedDate)}</b> trong hệ thống.\n\nBạn có thể bấm nút bên dưới để tải trực tiếp từ Google Sheets hoặc xem ngày gần nhất.`,
+      {
+        replyToMessageId: options.replyToMessageId,
+        replyMarkup: {
+          inline_keyboard: [
+            [
+              { text: `🔄 Đồng bộ Google Sheet (${formattedDate})`, callback_data: `tg_sync:${resolvedDate}` }
+            ],
+            [
+              { text: "📊 Xem số liệu gần nhất", callback_data: "tg_report:latest" },
+              { text: "📅 Hôm qua", callback_data: "tg_report:yesterday" }
+            ]
+          ]
+        }
+      }
+    );
+    return { found: false, date: resolvedDate };
+  }
+
+  const msg = formatTelegramReportMessage(report, resolvedDate, {
+    titleOverride: "SỐ LIỆU BÁO CÁO GIAO BAN KHOA",
+    requestedBy: options.requestedBy,
+    footerOverride: fallbackNote || "Số liệu được truy xuất trực tiếp từ hệ thống Clinis."
+  });
+
+  await sendTelegramMessage(botToken, targetChatId, msg, {
+    replyToMessageId: options.replyToMessageId,
+    replyMarkup: buildReportInlineKeyboard(resolvedDate)
+  });
+
+  return { found: true, date: resolvedDate, report };
+}
+
+async function sendTelegramStatusSummary(botToken: string, targetChatId: string | number, replyToMessageId?: number) {
+  const todayStr = getVietnamDateParts(0).dateStr;
+  const yesterdayStr = getVietnamDateParts(-1).dateStr;
+
+  const formatDayLine = (label: string, dateStr: string) => {
+    const rep = reports.find((r) => r.date === dateStr);
+    const fmt = formatDateDDMMYYYY(dateStr);
+    if (!rep) {
+      return `• <b>${label} (${fmt}):</b> ⚪ Chưa có báo cáo`;
+    }
+    const { bh, nd, total } = getReportTotals(rep);
+    const st =
+      rep.status === "approved"
+        ? "✅ Đã duyệt"
+        : rep.status === "pending"
+        ? "⏳ Chờ duyệt"
+        : "📝 Bản nháp";
+    return `• <b>${label} (${fmt}):</b> ${st} — <b>${total}</b> ca <i>(BH: ${bh}, ND: ${nd})</i>`;
+  };
+
+  const sortedDesc = [...reports].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const latestWithData = sortedDesc.find((r) => reportHasNonZeroData(r));
+  const settings = systemSettings as any;
+
+  let text = `📌 <b>TRẠNG THÁI BÁO CÁO GIAO BAN</b>\n━━━━━━━━━━━━━━━━━━━━━━\n`;
+  text += `${formatDayLine("Hôm nay", todayStr)}\n`;
+  text += `${formatDayLine("Hôm qua", yesterdayStr)}\n`;
+  if (latestWithData) {
+    const { total } = getReportTotals(latestWithData);
+    text += `• <b>Gần nhất có số liệu:</b> ${escapeTelegramHtml(formatDateDDMMYYYY(latestWithData.date))} (<b>${total}</b> ca)\n`;
+  }
+  text += `\n⚙️ <b>Tự động đồng bộ:</b> ${settings.autoSyncEnabled ? `BẬT (${escapeTelegramHtml(settings.autoSyncTime || "12:00")} hàng ngày)` : "TẮT"}`;
+
+  await sendTelegramMessage(botToken, targetChatId, text, {
+    replyToMessageId,
+    replyMarkup: buildHelpInlineKeyboard()
+  });
+}
+
+async function sendTelegramWeekSummary(botToken: string, targetChatId: string | number, replyToMessageId?: number) {
+  let totalBh = 0;
+  let totalNd = 0;
+  let lines = "";
+  let daysWithData = 0;
+
+  for (let i = 0; i < 7; i++) {
+    const { dateStr } = getVietnamDateParts(-i);
+    const rep = reports.find((r) => r.date === dateStr);
+    const fmt = formatDateDDMMYYYY(dateStr);
+    if (rep && reportHasNonZeroData(rep)) {
+      const { bh, nd, total } = getReportTotals(rep);
+      totalBh += bh;
+      totalNd += nd;
+      daysWithData++;
+      const badge = rep.status === "approved" ? "✅" : rep.status === "pending" ? "⏳" : "📝";
+      lines += `${badge} <b>${fmt}:</b> <b>${total}</b> ca <i>(BH: ${bh}, ND: ${nd})</i>\n`;
+    } else {
+      lines += `⚪ <b>${fmt}:</b> <i>Chưa có số liệu</i>\n`;
+    }
+  }
+
+  const msg =
+    `📈 <b>TỔNG HỢP SỐ LIỆU 7 NGÀY GẦN NHẤT</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `${lines}\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `📅 <b>Số ngày có báo cáo:</b> ${daysWithData}/7 ngày\n` +
+    `📊 <b>Tổng cộng 7 ngày:</b> <b>${totalBh + totalNd}</b> ca <i>(BH: ${totalBh}, ND: ${totalNd})</i>`;
+
+  await sendTelegramMessage(botToken, targetChatId, msg, {
+    replyToMessageId,
+    replyMarkup: buildHelpInlineKeyboard()
+  });
+}
+
+async function sendTelegramMonthSummary(botToken: string, targetChatId: string | number, replyToMessageId?: number) {
+  const vnNow = getVietnamDateParts(0);
+  const monthPrefix = `${vnNow.year}-${String(vnNow.month).padStart(2, "0")}`;
+  const monthReports = reports
+    .filter((r) => String(r.date || "").startsWith(monthPrefix) && reportHasNonZeroData(r))
+    .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+
+  let totalBh = 0;
+  let totalNd = 0;
+  let approvedDays = 0;
+
+  for (const rep of monthReports) {
+    const t = getReportTotals(rep);
+    totalBh += t.bh;
+    totalNd += t.nd;
+    if (rep.status === "approved") approvedDays++;
+  }
+
+  const recent5 = monthReports.slice(-5).reverse();
+  let recentLines = "";
+  for (const rep of recent5) {
+    const t = getReportTotals(rep);
+    const badge = rep.status === "approved" ? "✅" : rep.status === "pending" ? "⏳" : "📝";
+    recentLines += `${badge} ${formatDateDDMMYYYY(rep.date)}: <b>${t.total}</b> ca <i>(BH: ${t.bh}, ND: ${t.nd})</i>\n`;
+  }
+
+  const msg =
+    `🗓️ <b>TỔNG HỢP THÁNG ${String(vnNow.month).padStart(2, "0")}/${vnNow.year}</b>\n━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `📅 <b>Số ngày có số liệu:</b> ${monthReports.length} ngày (Đã duyệt: ${approvedDays})\n` +
+    `📈 <b>Tổng cộng toàn khoa:</b> <b>${totalBh + totalNd}</b> ca\n` +
+    `  • Bảo hiểm (BH): <b>${totalBh}</b> ca\n` +
+    `  • Ngoài DV (ND): <b>${totalNd}</b> ca\n` +
+    (recentLines ? `\n<b>Các ngày gần nhất trong tháng:</b>\n${recentLines}` : "");
+
+  await sendTelegramMessage(botToken, targetChatId, msg, {
+    replyToMessageId,
+    replyMarkup: buildHelpInlineKeyboard()
+  });
+}
+
+async function sendTelegramHelpMessage(botToken: string, targetChatId: string | number, replyToMessageId?: number) {
+  const msg =
+    `🤖 <b>TRỢ LÝ BÁO CÁO GIAO BAN TELEGRAM (2 CHIỀU)</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n` +
+    `Bạn có thể nhấn các nút bên dưới hoặc gửi trực tiếp tin nhắn/lệnh sau:\n\n` +
+    `📊 <b>Xem / Gửi lại số liệu giao ban:</b>\n` +
+    `• <code>/baocao</code> hoặc <code>/guilai</code> — Gửi lại số liệu gần nhất\n` +
+    `• <code>/baocao hôm nay</code> | <code>/baocao hôm qua</code>\n` +
+    `• <code>/baocao 24/11/2026</code> — Xem đúng ngày bất kỳ\n` +
+    `• Hoặc nhắn tự nhiên: <i>"gửi lại số liệu giao ban"</i>, <i>"số liệu hôm qua"</i>\n\n` +
+    `🔄 <b>Đồng bộ lại từ Google Sheet & gửi báo cáo:</b>\n` +
+    `• <code>/dongbo</code> — Đồng bộ ngày hôm qua từ Google Sheet\n` +
+    `• <code>/dongbo 24/11/2026</code> — Đồng bộ lại ngày chỉ định\n\n` +
+    `📈 <b>Thống kê & Kiểm tra nhanh:</b>\n` +
+    `• <code>/trangthai</code> — Trạng thái duyệt hôm nay & hôm qua\n` +
+    `• <code>/tuan</code> — Tổng hợp 7 ngày gần nhất\n` +
+    `• <code>/thang</code> — Tổng hợp tháng hiện tại\n` +
+    `• <code>/chatid</code> — Lấy Chat ID của nhóm hiện tại`;
+
+  await sendTelegramMessage(botToken, targetChatId, msg, {
+    replyToMessageId,
+    replyMarkup: buildHelpInlineKeyboard()
+  });
+}
+
+async function triggerSyncAndNotifyChat(
+  botToken: string,
+  targetChatId: string | number,
+  targetDateStr: string,
+  requesterName?: string,
+  replyToMessageId?: number
+) {
+  const fmt = formatDateDDMMYYYY(targetDateStr);
+  await sendTelegramMessage(
+    botToken,
+    targetChatId,
+    `⏳ Đang đồng bộ số liệu ngày <b>${escapeTelegramHtml(fmt)}</b> từ Google Sheets theo yêu cầu của <b>${escapeTelegramHtml(requesterName || "Telegram")}</b>...`,
+    { replyToMessageId }
+  );
+
+  const result: any = await runAutomatedSyncAndReport(targetDateStr, undefined, true);
+  if (!result || result.success === false) {
+    await sendTelegramMessage(
+      botToken,
+      targetChatId,
+      `⚠️ <b>Đồng bộ Google Sheets ngày ${escapeTelegramHtml(fmt)} thất bại:</b>\n${escapeTelegramHtml(result?.error || "Không rõ nguyên nhân")}`,
+      { replyMarkup: buildHelpInlineKeyboard() }
+    );
+    return;
+  }
+
+  if (result.skipped || result.empty) {
+    await sendTelegramMessage(
+      botToken,
+      targetChatId,
+      `ℹ️ <b>Thông báo đồng bộ ngày ${escapeTelegramHtml(fmt)}:</b>\n${escapeTelegramHtml(result.reason || "Không có số liệu mới.")}`,
+      { replyMarkup: buildHelpInlineKeyboard() }
+    );
+    return;
+  }
+
+  // Note: runAutomatedSyncAndReport already broadcasts the report to configured telegramChatId.
+  // If the command originated from an additional allowed chat ID not equal to the primary setting string, also deliver to targetChatId.
+  const primaryChatIds = getAllowedTelegramChatIds();
+  if (primaryChatIds.length > 0 && !primaryChatIds.includes(String(targetChatId).trim())) {
+    if (result.report) {
+      const msg = formatTelegramReportMessage(result.report, targetDateStr, { requestedBy: requesterName });
+      await sendTelegramMessage(botToken, targetChatId, msg, {
+        replyMarkup: buildReportInlineKeyboard(targetDateStr)
+      });
+    }
+  }
+
+  recordTelegramAuditLog(
+    `Telegram (${requesterName || targetChatId})`,
+    "Đồng bộ & Gửi lại qua Telegram",
+    `Yêu cầu đồng bộ Google Sheet và gửi lại số liệu ngày ${targetDateStr} từ Telegram.`
+  );
+}
+
+const processedTelegramUpdateIds = new Set<number>();
+
+async function handleTelegramIncomingUpdate(update: any, botToken: string) {
+  if (!update || typeof update !== "object") return;
+  const updateId = Number(update.update_id);
+  if (!isNaN(updateId)) {
+    if (processedTelegramUpdateIds.has(updateId)) return;
+    processedTelegramUpdateIds.add(updateId);
+    if (processedTelegramUpdateIds.size > 500) {
+      const oldest = processedTelegramUpdateIds.values().next().value;
+      if (oldest !== undefined) processedTelegramUpdateIds.delete(oldest);
+    }
+  }
+
+  // 1. Handle Inline Button Callback Queries
+  if (update.callback_query) {
+    const cq = update.callback_query;
+    const cqId = String(cq.id || "");
+    const data = String(cq.data || "");
+    const chatId = cq.message?.chat?.id;
+    const senderName = [cq.from?.first_name, cq.from?.last_name].filter(Boolean).join(" ") || cq.from?.username || "Người dùng Telegram";
+
+    if (!isAuthorizedTelegramChat(chatId)) {
+      await answerTelegramCallbackQuery(botToken, cqId, "Nhóm/tài khoản chưa được cấp quyền nhận số liệu.", true);
+      return;
+    }
+
+    if ((systemSettings as any).telegramInteractiveEnabled === false) {
+      await answerTelegramCallbackQuery(botToken, cqId, "Tính năng phản hồi 2 chiều đang tạm tắt.", true);
+      return;
+    }
+
+    await answerTelegramCallbackQuery(botToken, cqId, "Đang xử lý yêu cầu...");
+
+    try {
+      if (data === "tg_report:today") {
+        const d = getVietnamDateParts(0).dateStr;
+        await sendTelegramReportForTarget(botToken, chatId, { requestedDateStr: d, requestedBy: senderName });
+        recordTelegramAuditLog(`Telegram (${senderName})`, "Gửi lại số liệu Telegram", `Gửi lại số liệu hôm nay (${d}) theo yêu cầu nút bấm.`);
+      } else if (data === "tg_report:yesterday") {
+        const d = getVietnamDateParts(-1).dateStr;
+        await sendTelegramReportForTarget(botToken, chatId, { requestedDateStr: d, requestedBy: senderName });
+        recordTelegramAuditLog(`Telegram (${senderName})`, "Gửi lại số liệu Telegram", `Gửi lại số liệu hôm qua (${d}) theo yêu cầu nút bấm.`);
+      } else if (data === "tg_report:latest") {
+        await sendTelegramReportForTarget(botToken, chatId, { mode: "latest", requestedBy: senderName });
+        recordTelegramAuditLog(`Telegram (${senderName})`, "Gửi lại số liệu Telegram", "Gửi lại số liệu giao ban gần nhất theo yêu cầu nút bấm.");
+      } else if (data.startsWith("tg_report:")) {
+        const target = data.replace("tg_report:", "").trim();
+        await sendTelegramReportForTarget(botToken, chatId, { requestedDateStr: target, requestedBy: senderName });
+        recordTelegramAuditLog(`Telegram (${senderName})`, "Gửi lại số liệu Telegram", `Gửi lại số liệu ngày ${target} theo yêu cầu nút bấm.`);
+      } else if (data.startsWith("tg_sync:")) {
+        let target = data.replace("tg_sync:", "").trim();
+        if (target === "today") target = getVietnamDateParts(0).dateStr;
+        else if (target === "yesterday") target = getVietnamDateParts(-1).dateStr;
+        await triggerSyncAndNotifyChat(botToken, chatId, target, senderName);
+      } else if (data === "tg_status") {
+        await sendTelegramStatusSummary(botToken, chatId);
+      } else if (data === "tg_week") {
+        await sendTelegramWeekSummary(botToken, chatId);
+      } else if (data === "tg_month") {
+        await sendTelegramMonthSummary(botToken, chatId);
+      } else if (data === "tg_help") {
+        await sendTelegramHelpMessage(botToken, chatId);
+      }
+    } catch (err: any) {
+      console.error("[Telegram] Callback error:", err?.message || err);
+      await sendTelegramMessage(botToken, chatId, `⚠️ Có lỗi khi xử lý yêu cầu: ${escapeTelegramHtml(err?.message || err)}`);
+    }
+    return;
+  }
+
+  // 2. Handle Text Messages / Commands
+  const msg = update.message || update.channel_post;
+  if (!msg) return;
+
+  const rawText = String(msg.text || msg.caption || "").trim();
+  if (!rawText) return;
+
+  const chatId = msg.chat?.id;
+  const messageId = msg.message_id;
+  const senderName = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ") || msg.from?.username || msg.chat?.title || "Telegram";
+
+  // Normalize command (strip @botname in group chats)
+  const firstToken = rawText.split(/\s+/)[0] || "";
+  const cleanedCmd = firstToken.startsWith("/") ? firstToken.split("@")[0].toLowerCase() : "";
+
+  // Helper command to discover Chat ID safely without exposing clinical data
+  if (cleanedCmd === "/chatid" || cleanedCmd === "/id") {
+    const chatTitle = msg.chat?.title || msg.chat?.username || "Cuộc trò chuyện riêng";
+    await sendTelegramMessage(
+      botToken,
+      chatId,
+      `🆔 <b>THÔNG TIN CHAT ID TELEGRAM</b>\n\n• <b>Chat ID:</b> <code>${escapeTelegramHtml(String(chatId))}</code>\n• <b>Tên/Loại:</b> ${escapeTelegramHtml(chatTitle)} (${escapeTelegramHtml(msg.chat?.type || "unknown")})\n\n<i>Sao chép Chat ID trên dán vào mục Quản trị hệ thống → Telegram Chat ID để cấp quyền nhận & gửi lại báo cáo.</i>`,
+      { replyToMessageId: messageId }
+    );
+    return;
+  }
+
+  // Strict allowlist check for all clinical data & sync commands
+  if (!isAuthorizedTelegramChat(chatId)) {
+    return;
+  }
+
+  if ((systemSettings as any).telegramInteractiveEnabled === false) {
+    if (cleanedCmd) {
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        "ℹ️ Tính năng phản hồi yêu cầu 2 chiều từ Telegram hiện đang tắt trong phần Quản trị hệ thống.",
+        { replyToMessageId: messageId }
+      );
+    }
+    return;
+  }
+
+  const normText = normalizeVietnameseText(rawText);
+  const parsedDate = parseRequestedDateFromTelegramText(rawText);
+
+  try {
+    // A. Help / Start
+    if (
+      cleanedCmd === "/help" ||
+      cleanedCmd === "/start" ||
+      cleanedCmd === "/menu" ||
+      /\b(huong dan|tro giup|lenh nao|danh sach lenh|menu)\b/.test(normText)
+    ) {
+      await sendTelegramHelpMessage(botToken, chatId, messageId);
+      return;
+    }
+
+    // B. Status
+    if (
+      cleanedCmd === "/trangthai" ||
+      cleanedCmd === "/status" ||
+      /\b(trang thai|tinh hinh|duyet chua|da duyet chua)\b/.test(normText)
+    ) {
+      await sendTelegramStatusSummary(botToken, chatId, messageId);
+      return;
+    }
+
+    // C. Week / 7 days
+    if (
+      cleanedCmd === "/tuan" ||
+      cleanedCmd === "/week" ||
+      /\b(7 ngay|tuan nay|trong tuan|bao cao tuan)\b/.test(normText)
+    ) {
+      await sendTelegramWeekSummary(botToken, chatId, messageId);
+      return;
+    }
+
+    // D. Month
+    if (
+      cleanedCmd === "/thang" ||
+      cleanedCmd === "/month" ||
+      /\b(thang nay|trong thang|bao cao thang|tong hop thang)\b/.test(normText)
+    ) {
+      await sendTelegramMonthSummary(botToken, chatId, messageId);
+      return;
+    }
+
+    // E. Re-sync from Google Sheets & resend
+    if (
+      cleanedCmd === "/dongbo" ||
+      cleanedCmd === "/sync" ||
+      /\b(dong bo|cap nhat lai tu sheet|tai lai tu sheet|sync lai)\b/.test(normText)
+    ) {
+      const targetDate = parsedDate?.dateStr || getVietnamDateParts(-1).dateStr;
+      await triggerSyncAndNotifyChat(botToken, chatId, targetDate, senderName, messageId);
+      return;
+    }
+
+    // F. Resend / View briefing numbers
+    const isExplicitReportCmd =
+      cleanedCmd === "/baocao" ||
+      cleanedCmd === "/guilai" ||
+      cleanedCmd === "/solieu" ||
+      cleanedCmd === "/giaoban" ||
+      cleanedCmd === "/resend" ||
+      cleanedCmd === "/report";
+
+    const isNaturalReportRequest =
+      /\b(gui lai|xem lai|gui bao cao|xem bao cao|so lieu|giao ban|bao cao ngay)\b/.test(normText) ||
+      (msg.chat?.type === "private" && parsedDate !== null);
+
+    if (isExplicitReportCmd || isNaturalReportRequest) {
+      const requestedDateStr = parsedDate ? parsedDate.dateStr : null;
+      const result = await sendTelegramReportForTarget(botToken, chatId, {
+        requestedDateStr,
+        requestedBy: senderName,
+        replyToMessageId: messageId
+      });
+      recordTelegramAuditLog(
+        `Telegram (${senderName})`,
+        "Gửi lại số liệu qua Telegram",
+        `Phản hồi yêu cầu "${rawText.slice(0, 80)}" → đã xử lý báo cáo ngày ${result.date}.`
+      );
+      return;
+    }
+
+    // G. In private chat, offer helpful guide for unrecognized text
+    if (msg.chat?.type === "private" || cleanedCmd) {
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        `💬 Chưa nhận diện rõ yêu cầu. Bạn có thể chọn nhanh thao tác bên dưới hoặc gõ <code>/baocao</code>, <code>/dongbo</code>, <code>/help</code>.`,
+        {
+          replyToMessageId: messageId,
+          replyMarkup: buildHelpInlineKeyboard()
+        }
+      );
+    }
+  } catch (err: any) {
+    console.error("[Telegram] Error processing incoming message:", err?.message || err);
+    await sendTelegramMessage(
+      botToken,
+      chatId,
+      `⚠️ Lỗi khi xử lý yêu cầu: ${escapeTelegramHtml(err?.message || err)}`,
+      { replyToMessageId: messageId }
+    ).catch(() => {});
+  }
+}
+
+const telegramPollingState: {
+  running: boolean;
+  activeToken: string;
+  offset: number;
+  abortController: AbortController | null;
+  generation: number;
+} = {
+  running: false,
+  activeToken: "",
+  offset: 0,
+  abortController: null,
+  generation: 0
+};
+
+function stopTelegramPollingLoop() {
+  telegramPollingState.generation++;
+  telegramPollingState.running = false;
+  if (telegramPollingState.abortController) {
+    try {
+      telegramPollingState.abortController.abort();
+    } catch {}
+    telegramPollingState.abortController = null;
+  }
+}
+
+async function startTelegramPollingLoop() {
+  const settings = systemSettings as any;
+  const botToken = String(settings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  const interactiveEnabled = settings.telegramInteractiveEnabled !== false;
+
+  if (!botToken || !interactiveEnabled) {
+    stopTelegramPollingLoop();
+    telegramPollingState.activeToken = "";
+    return;
+  }
+
+  // Already running with this exact token
+  if (telegramPollingState.running && telegramPollingState.activeToken === botToken) {
+    return;
+  }
+
+  stopTelegramPollingLoop();
+  const myGeneration = ++telegramPollingState.generation;
+  telegramPollingState.running = true;
+  telegramPollingState.activeToken = botToken;
+
+  console.log("[Telegram] Starting 2-way interactive Bot polling loop...");
+
+  // Ensure no stale webhook blocks getUpdates, and register slash commands
+  try {
+    await fetch(`https://api.telegram.org/bot${botToken}/deleteWebhook?drop_pending_updates=false`, {
+      method: "POST",
+      signal: AbortSignal.timeout(10000)
+    });
+    await registerTelegramBotCommands(botToken);
+  } catch (initErr: any) {
+    console.warn("[Telegram] Startup webhook/commands setup warning:", initErr?.message || initErr);
+  }
+
+  const runLoop = async () => {
+    while (telegramPollingState.running && telegramPollingState.generation === myGeneration) {
+      const controller = new AbortController();
+      telegramPollingState.abortController = controller;
+      const timeoutTimer = setTimeout(() => controller.abort(), 35000);
+
+      try {
+        const url = `https://api.telegram.org/bot${botToken}/getUpdates?offset=${telegramPollingState.offset}&timeout=25&allowed_updates=${encodeURIComponent(
+          JSON.stringify(["message", "callback_query", "channel_post"])
+        )}`;
+
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(timeoutTimer);
+
+        if (telegramPollingState.generation !== myGeneration || !telegramPollingState.running) break;
+
+        if (!res.ok) {
+          const errBody = await res.text().catch(() => "");
+          if (res.status === 401 || res.status === 404) {
+            console.error("[Telegram] Bot Token không hợp lệ, tạm dừng polling.");
+            telegramPollingState.running = false;
+            break;
+          }
+          if (res.status === 409) {
+            console.warn("[Telegram] 409 Conflict (có phiên getUpdates/webhook khác đang hoạt động), đợi 10s...");
+            await new Promise((r) => setTimeout(r, 10000));
+            continue;
+          }
+          console.warn(`[Telegram] getUpdates HTTP ${res.status}: ${errBody.slice(0, 150)}`);
+          await new Promise((r) => setTimeout(r, 5000));
+          continue;
+        }
+
+        const data = (await res.json()) as any;
+        if (data?.ok && Array.isArray(data.result)) {
+          for (const upd of data.result) {
+            if (typeof upd.update_id === "number" && upd.update_id >= telegramPollingState.offset) {
+              telegramPollingState.offset = upd.update_id + 1;
+            }
+            await handleTelegramIncomingUpdate(upd, botToken);
+          }
+        }
+      } catch (err: any) {
+        clearTimeout(timeoutTimer);
+        if (telegramPollingState.generation !== myGeneration || !telegramPollingState.running) break;
+        if (err?.name !== "AbortError") {
+          console.warn("[Telegram] Polling error:", err?.message || err);
+        }
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+  };
+
+  runLoop().catch((err) => {
+    console.error("[Telegram] Polling loop exited unexpectedly:", err);
+  });
+}
+
+function refreshTelegramBotPolling() {
+  startTelegramPollingLoop().catch((err) => {
+    console.error("[Telegram] Failed to refresh polling:", err);
+  });
+}
+
+// Optional Webhook Endpoint for Telegram (if deployed with webhook instead of polling)
+app.post("/api/telegram/webhook", async (req, res) => {
+  try {
+    const webhookSecret = String(process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+    if (webhookSecret) {
+      const incomingSecret = String(req.headers["x-telegram-bot-api-secret-token"] || "").trim();
+      if (incomingSecret !== webhookSecret) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+    }
+
+    const botToken = String((systemSettings as any).telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || "").trim();
+    if (!botToken) {
+      return res.status(200).json({ ok: true, skipped: "No bot token configured" });
+    }
+
+    await handleTelegramIncomingUpdate(req.body, botToken);
+    res.status(200).json({ ok: true });
+  } catch (err: any) {
+    console.error("[Telegram Webhook] Error:", err?.message || err);
+    res.status(200).json({ ok: false });
+  }
+});
+
+// Admin Endpoint: Verify Telegram Bot connection, register slash commands, ensure 2-way polling active
+app.post("/api/telegram/test-bot", async (req, res) => {
+  try {
+    const settings = systemSettings as any;
+    const botToken = String(settings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || "").trim();
+    const chatId = String(settings.telegramChatId || process.env.TELEGRAM_CHAT_ID || "").trim();
+
+    if (!botToken) {
+      return res.status(400).json({ success: false, error: "Chưa nhập Telegram Bot Token." });
+    }
+
+    const meRes = await fetch(`https://api.telegram.org/bot${botToken}/getMe`, {
+      signal: AbortSignal.timeout(10000)
+    });
+    const meData = (await meRes.json()) as any;
+    if (!meRes.ok || !meData?.ok) {
+      return res.status(400).json({
+        success: false,
+        error: meData?.description || "Bot Token không hợp lệ hoặc không kết nối được Telegram."
+      });
+    }
+
+    await registerTelegramBotCommands(botToken);
+    refreshTelegramBotPolling();
+
+    const botUsername = meData.result?.username || "TelegramBot";
+    if (req.body?.sendTestMessage && chatId) {
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        `🤖 <b>KẾT NỐI BOT TELEGRAM 2 CHIỀU THÀNH CÔNG</b>\n\n` +
+          `• <b>Bot:</b> @${escapeTelegramHtml(botUsername)}\n` +
+          `• <b>Trạng thái:</b> Sẵn sàng tiếp nhận yêu cầu gửi lại số liệu giao ban!\n\n` +
+          `<i>Hãy thử nhấn các nút bên dưới hoặc nhắn /baocao để nhận lại số liệu ngay.</i>`,
+        { replyMarkup: buildHelpInlineKeyboard() }
+      );
+    }
+
+    res.json({
+      success: true,
+      botUsername,
+      pollingActive: settings.telegramInteractiveEnabled !== false,
+      message: chatId
+        ? `Kết nối Bot @${botUsername} thành công! Đã kích hoạt chế độ phản hồi 2 chiều và gửi tin nhắn kiểm tra tới Telegram.`
+        : `Kết nối Bot @${botUsername} thành công! Nhớ nhập Telegram Chat ID (có thể nhắn /chatid cho Bot để lấy ID).`
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
+});
+
+// Admin Endpoint: Immediately resend briefing numbers for a date to Telegram from existing DB data
+app.post("/api/telegram/resend", async (req, res) => {
+  try {
+    const settings = systemSettings as any;
+    const botToken = String(settings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || "").trim();
+    const chatId = String(settings.telegramChatId || process.env.TELEGRAM_CHAT_ID || "").trim();
+
+    if (!botToken || !chatId) {
+      return res.status(400).json({
+        success: false,
+        error: "Vui lòng cấu hình đầy đủ Telegram Bot Token và Telegram Chat ID trước khi gửi."
+      });
+    }
+
+    const requestedDate = req.body?.date ? String(req.body.date).trim() : null;
+    const result = await sendTelegramReportForTarget(botToken, chatId, {
+      requestedDateStr: requestedDate,
+      requestedBy: "Quản trị viên (Gửi lại từ ứng dụng)"
+    });
+
+    if (!result.found) {
+      return res.status(200).json({
+        success: false,
+        date: result.date,
+        error: `Chưa có dữ liệu giao ban ngày ${formatDateDDMMYYYY(result.date)} trong hệ thống. Bạn có thể bấm 'Đồng bộ GSheet & Gửi Telegram' để tải từ Google Sheets.`
+      });
+    }
+
+    recordTelegramAuditLog(
+      "Quản trị viên",
+      "Gửi lại số liệu Telegram",
+      `Đã gửi lại báo cáo số liệu giao ban ngày ${result.date} tới Telegram.`
+    );
+
+    res.json({
+      success: true,
+      date: result.date,
+      message: `Đã gửi lại số liệu giao ban ngày ${formatDateDDMMYYYY(result.date)} qua Telegram thành công!`
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
 });
 
 // Periodic check for 12:00 Vietnam time daily
@@ -4895,13 +6034,19 @@ async function startServer() {
         console.log("[Startup] Telegram settings found. Sending startup connection notification...");
         const startupMsg = `🚀 <b>HỆ THỐNG GIAO BAN & BÁO CÁO Y KHOA CLINIS</b>\n\n✅ Đã kết nối & khởi động thành công!\n📅 Thời gian: ${new Date().toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}\n⚙️ Cấu hình đồng bộ tự động: ${settings.autoSyncEnabled ? "<b>BẬT</b> (Khung giờ " + (settings.autoSyncTime || "12:00") + ")" : "<b>TẮT</b>"}`;
         
-        sendTelegramMessage(botToken, chatId, startupMsg).then(() => {
+        sendTelegramMessage(botToken, chatId, startupMsg, {
+          replyMarkup: buildHelpInlineKeyboard()
+        }).then(() => {
           console.log("[Startup] Telegram startup connection status notification sent successfully.");
         }).catch((err) => {
           console.error("[Startup] Failed to send Telegram startup notification:", err?.message || err);
         });
       } else {
         console.log("[Startup] Telegram is not configured in settings. Skipping startup notification.");
+      }
+
+      if (botToken && settings.telegramInteractiveEnabled !== false) {
+        refreshTelegramBotPolling();
       }
 
       if (settings.autoSyncEnabled) {

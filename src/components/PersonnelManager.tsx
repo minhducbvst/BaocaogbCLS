@@ -37,7 +37,10 @@ import {
   Send,
   ChevronUp,
   ChevronDown,
-  Copy
+  Copy,
+  Bot,
+  RefreshCw,
+  MessageSquare
 } from 'lucide-react';
 
 const formatBirthDateToDDMMYYYY = (val: any): string | undefined => {
@@ -692,6 +695,8 @@ function jsonResponse(obj) {
 }`;
 
   const [isTestingAutoSync, setIsTestingAutoSync] = useState(false);
+  const [isTestingTelegramBot, setIsTestingTelegramBot] = useState(false);
+  const [isResendingTelegram, setIsResendingTelegram] = useState(false);
   const [testAutoSyncMessage, setTestAutoSyncMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [testSyncDate, setTestSyncDate] = useState(() => {
     const d = new Date();
@@ -731,6 +736,64 @@ function jsonResponse(obj) {
       });
     } finally {
       setIsTestingAutoSync(false);
+    }
+  };
+
+  const handleTestTelegramBot = async () => {
+    setIsTestingTelegramBot(true);
+    setTestAutoSyncMessage(null);
+    try {
+      const res = await fetch('/api/telegram/test-bot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sendTestMessage: true })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setTestAutoSyncMessage({
+          type: 'success',
+          text: data.message || `Bot @${data.botUsername || 'Telegram'} đã sẵn sàng nhận lệnh 2 chiều!`
+        });
+      } else {
+        throw new Error(data.error || 'Không thể kết nối tới Telegram Bot.');
+      }
+    } catch (err: any) {
+      console.error(err);
+      setTestAutoSyncMessage({
+        type: 'error',
+        text: `Lỗi Bot Telegram: ${err.message || String(err)}`
+      });
+    } finally {
+      setIsTestingTelegramBot(false);
+    }
+  };
+
+  const handleResendTelegramReport = async () => {
+    setIsResendingTelegram(true);
+    setTestAutoSyncMessage(null);
+    try {
+      const res = await fetch('/api/telegram/resend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: testSyncDate })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setTestAutoSyncMessage({
+          type: 'success',
+          text: data.message || `Đã gửi lại số liệu giao ban ngày ${data.date || testSyncDate} qua Telegram!`
+        });
+      } else {
+        throw new Error(data.error || 'Không thể gửi lại số liệu qua Telegram.');
+      }
+    } catch (err: any) {
+      console.error(err);
+      setTestAutoSyncMessage({
+        type: 'error',
+        text: `Lỗi gửi lại Telegram: ${err.message || String(err)}`
+      });
+    } finally {
+      setIsResendingTelegram(false);
     }
   };
 
@@ -1582,7 +1645,7 @@ function jsonResponse(obj) {
                     className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                     disabled={isExcelImportingProgress}
                   />
-                  <UploadCloud className="w-8 h-8 text-slate-400 dark:text-slate-600 mb-2 animate-pulse" />
+                  <UploadCloud className="w-8 h-8 text-slate-400 dark:text-slate-600 mb-2" />
                   <p className="text-xs font-black text-slate-800 dark:text-slate-200">
                     Kéo & thả tệp Excel vào đây hoặc click để duyệt
                   </p>
@@ -4078,7 +4141,7 @@ function jsonResponse(obj) {
                   <Send className="w-5 h-5" />
                 </span>
                 <div>
-                  <h3 className="font-extrabold text-slate-850 dark:text-white text-xs md:text-sm tracking-tight flex items-center gap-2">
+                  <h3 className="font-extrabold text-slate-850 dark:text-white text-xs md:text-sm tracking-tight flex flex-wrap items-center gap-2">
                     Tự động đồng bộ & Báo cáo Telegram 🤖
                     {systemSettings?.autoSyncEnabled ? (
                       <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 bg-emerald-50 dark:bg-emerald-950 dark:text-emerald-400 px-2 py-0.5 rounded-full font-black font-sans animate-pulse">
@@ -4089,9 +4152,18 @@ function jsonResponse(obj) {
                         ○ Chưa bật tự động
                       </span>
                     )}
+                    {systemSettings?.telegramInteractiveEnabled !== false && systemSettings?.telegramBotToken ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] text-sky-700 bg-sky-50 border border-sky-200 dark:bg-sky-950 dark:text-sky-300 dark:border-sky-800 px-2 py-0.5 rounded-full font-black">
+                        💬 Phản hồi 2 chiều: BẬT
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 bg-slate-100 dark:bg-slate-800 dark:text-slate-400 px-2 py-0.5 rounded-full font-bold">
+                        ○ Phản hồi 2 chiều: TẮT
+                      </span>
+                    )}
                   </h3>
                   <p className="text-[10px] text-slate-450 dark:text-slate-500 font-semibold uppercase tracking-wider">
-                    Cấu hình tự động đồng bộ Google Sheets lúc 12:00 hàng ngày & báo cáo trực tiếp qua Telegram
+                    Tự động đồng bộ Google Sheets, báo cáo Telegram & tiếp nhận yêu cầu gửi lại số liệu từ Telegram
                   </p>
                 </div>
               </div>
@@ -4117,6 +4189,29 @@ function jsonResponse(obj) {
                     <span
                       className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
                         systemSettings?.autoSyncEnabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between p-3 bg-white dark:bg-slate-950 border border-slate-205 dark:border-slate-850 rounded-xl">
+                  <div>
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-1.5">
+                      <MessageSquare className="w-3.5 h-3.5 text-sky-600" />
+                      Phản hồi yêu cầu 2 chiều từ Telegram:
+                    </label>
+                    <p className="text-[10px] text-slate-400 font-medium">Cho phép nhắn tin/bấm nút trên Telegram để yêu cầu gửi lại số liệu</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings?.({ telegramInteractiveEnabled: systemSettings?.telegramInteractiveEnabled === false ? true : false })}
+                    className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
+                      systemSettings?.telegramInteractiveEnabled !== false ? 'bg-sky-600' : 'bg-slate-200 dark:bg-slate-800'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                        systemSettings?.telegramInteractiveEnabled !== false ? 'translate-x-5' : 'translate-x-0'
                       }`}
                     />
                   </button>
@@ -4161,7 +4256,7 @@ function jsonResponse(obj) {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block">Telegram Chat ID / Group ID:</label>
+                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block">Telegram Chat ID / Group ID (nhiều ID cách nhau bằng dấu phẩy):</label>
                   <input
                     type="text"
                     value={systemSettings?.telegramChatId || ''}
@@ -4169,6 +4264,22 @@ function jsonResponse(obj) {
                     placeholder="Nhập ID cuộc trò chuyện hoặc ID nhóm (ví dụ: -100123456789)"
                     className="w-full text-xs font-mono border border-slate-250 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-950 text-slate-850 dark:text-slate-200 p-2 focus:outline-hidden focus:ring-1 focus:ring-indigo-505"
                   />
+                </div>
+
+                <div className="p-3 bg-sky-50/50 dark:bg-sky-950/20 border border-sky-200/80 dark:border-sky-800/50 rounded-xl space-y-1.5">
+                  <span className="text-[10px] font-black text-sky-800 dark:text-sky-300 flex items-center gap-1.5">
+                    <Bot className="w-3.5 h-3.5 shrink-0" />
+                    LỆNH YÊU CẦU TRỰC TIẾP TỪ TELEGRAM (2 CHIỀU):
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-slate-600 dark:text-slate-300 font-medium">
+                    <div><code className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1 py-0.5 rounded font-mono text-sky-700 dark:text-sky-300">/baocao</code> hoặc <code className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1 py-0.5 rounded font-mono text-sky-700 dark:text-sky-300">/guilai</code> — Gửi lại số liệu mới nhất</div>
+                    <div><code className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1 py-0.5 rounded font-mono text-sky-700 dark:text-sky-300">/baocao 23/11/2026</code> — Xem số liệu theo ngày</div>
+                    <div><code className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1 py-0.5 rounded font-mono text-sky-700 dark:text-sky-300">/dongbo</code> hoặc <code className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1 py-0.5 rounded font-mono text-sky-700 dark:text-sky-300">/sync hôm qua</code> — Tải Google Sheet & gửi</div>
+                    <div><code className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1 py-0.5 rounded font-mono text-sky-700 dark:text-sky-300">/trangthai</code>, <code className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1 py-0.5 rounded font-mono text-sky-700 dark:text-sky-300">/tuan</code>, <code className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1 py-0.5 rounded font-mono text-sky-700 dark:text-sky-300">/thang</code> — Tổng hợp nhanh</div>
+                    <div className="sm:col-span-2 text-slate-500 dark:text-slate-400">
+                      Hoặc nhắn tiếng Việt tự nhiên: <i>"gửi lại số liệu giao ban"</i>, <i>"số liệu hôm qua"</i>, <i>"gửi báo cáo ngày 24/11"</i>. Lệnh <code className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-1 py-0.5 rounded font-mono">/chatid</code> để lấy Chat ID nhóm.
+                    </div>
+                  </div>
                 </div>
 
                 <div className="p-3 bg-indigo-50/20 dark:bg-indigo-950/10 border border-indigo-150/40 rounded-xl space-y-1">
@@ -4179,8 +4290,8 @@ function jsonResponse(obj) {
                   <ol className="list-decimal list-inside text-[9.5px] text-slate-500 dark:text-slate-450 leading-relaxed space-y-1 font-semibold">
                     <li>Nhắn tin cho <strong className="text-indigo-650 dark:text-indigo-400">@BotFather</strong>, gõ lệnh <code className="bg-slate-100 px-1 py-0.2 rounded font-mono">/newbot</code> tạo Bot báo cáo mới.</li>
                     <li>Copy đoạn <b>Token</b> Bot dán vào ô cấu hình bên trên.</li>
-                    <li>Tạo một nhóm chat, thêm Bot vào nhóm làm quản trị viên.</li>
-                    <li>Lấy Chat ID của nhóm thông qua các Bot như <strong className="text-slate-750">@raw_data_bot</strong> dán vào ô Chat ID.</li>
+                    <li>Tạo một nhóm chat, thêm Bot vào nhóm (cấp quyền Admin/đọc tin nhắn để Bot nhận lệnh).</li>
+                    <li>Nhắn <code className="bg-slate-100 px-1 py-0.2 rounded font-mono">/chatid</code> trong nhóm (hoặc dùng <strong>@raw_data_bot</strong>) rồi dán Chat ID vào ô trên.</li>
                   </ol>
                 </div>
               </div>
@@ -4228,9 +4339,9 @@ function jsonResponse(obj) {
             </div>
 
             {/* Test Connection Form Row */}
-            <div className="border-t border-slate-200 dark:border-slate-800 pt-3.5 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                <label className="text-[10px] font-black text-slate-500 uppercase shrink-0">Ngày chạy thử số liệu:</label>
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-3.5 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+              <div className="flex items-center gap-2 w-full lg:w-auto">
+                <label className="text-[10px] font-black text-slate-500 uppercase shrink-0">Ngày kiểm tra / gửi lại:</label>
                 <input
                   type="date"
                   value={testSyncDate}
@@ -4238,20 +4349,48 @@ function jsonResponse(obj) {
                   className="text-xs border border-slate-250 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-950 text-slate-850 dark:text-slate-200 p-1.5 focus:outline-hidden"
                 />
               </div>
-              <button
-                type="button"
-                onClick={handleTestAutoSync}
-                disabled={isTestingAutoSync}
-                style={{ backgroundColor: systemSettings?.themeColor || '#4f46e5' }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-white font-extrabold text-xs shadow-xs transition duration-150 cursor-pointer select-none disabled:opacity-50"
-              >
-                {isTestingAutoSync ? (
-                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <Send className="w-3.5 h-3.5" />
-                )}
-                Chạy thử & Gửi báo cáo ngay 🚀
-              </button>
+              <div className="flex flex-wrap items-center gap-2 justify-end">
+                <button
+                  type="button"
+                  onClick={handleTestTelegramBot}
+                  disabled={isTestingTelegramBot}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-xs shadow-2xs transition duration-150 cursor-pointer select-none disabled:opacity-50"
+                >
+                  {isTestingTelegramBot ? (
+                    <span className="w-3.5 h-3.5 border-2 border-sky-600 border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <Bot className="w-3.5 h-3.5 text-sky-600" />
+                  )}
+                  Kiểm tra & Kích hoạt Bot
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResendTelegramReport}
+                  disabled={isResendingTelegram}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-xs transition duration-150 cursor-pointer select-none disabled:opacity-50"
+                >
+                  {isResendingTelegram ? (
+                    <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  Gửi lại số liệu ngay
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestAutoSync}
+                  disabled={isTestingAutoSync}
+                  style={{ backgroundColor: systemSettings?.themeColor || '#4f46e5' }}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-white font-extrabold text-xs shadow-xs transition duration-150 cursor-pointer select-none disabled:opacity-50"
+                >
+                  {isTestingAutoSync ? (
+                    <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  Đồng bộ GSheet & Gửi Telegram
+                </button>
+              </div>
             </div>
 
             {/* Test Result Message Output */}

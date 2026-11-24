@@ -137,6 +137,7 @@ export interface SystemSettings {
   googleTokenRefreshedAt?: number;
   telegramBotToken?: string;
   telegramChatId?: string;
+  telegramInteractiveEnabled?: boolean;
   bannerStyle?: 'cover' | 'contain' | 'auto' | 'fill';
   bannerPosition?: 'center' | 'top' | 'bottom';
   bannerOverlayOpacity?: number;

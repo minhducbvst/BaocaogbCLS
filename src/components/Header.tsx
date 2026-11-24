@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { User, Notification, SystemSettings } from '../types';
-import { Shield, Bell, Check, UserCircle, Hospital, RefreshCw, Layers, Settings, LogOut, Key, X, Heart, Award, ShieldCheck, ChevronDown, Menu } from 'lucide-react';
+import { Shield, Bell, Check, UserCircle, Hospital, RefreshCw, Layers, Settings, LogOut, Key, X, Heart, Award, ShieldCheck, ChevronDown, ChevronRight, Menu } from 'lucide-react';
 
 interface HeaderProps {
   currentUser: User;
@@ -14,6 +14,7 @@ interface HeaderProps {
   onOpenSettings: () => void;
   onLogout?: () => void;
   systemSettings?: SystemSettings;
+  breadcrumb?: { group: string; page: string };
 }
 
 export default function Header({
@@ -27,7 +28,8 @@ export default function Header({
   onRefresh,
   onOpenSettings,
   onLogout,
-  systemSettings
+  systemSettings,
+  breadcrumb
 }: HeaderProps) {
   const [showNotifications, setShowNotifications] = useState(false);
   const unreadCount = notifications.filter(n => !n.read).length;
@@ -135,19 +137,19 @@ export default function Header({
     : 'bg-slate-50 hover:bg-slate-100 hover:text-slate-900 text-indigo-650 border border-slate-200 hover:border-slate-300';
 
   return (
-    <header className={`${headerBgStyle} sticky top-0 z-50 transition-all duration-300 select-none`}>
-      {/* Dynamic line colored matching the primary theme choice at the top */}
-      <div className="h-[3px] w-full shrink-0" style={{ backgroundColor: systemSettings?.themeColor || '#4f46e5' }} />
+    <header className={`${headerBgStyle} sticky top-0 z-30 transition-all duration-200 select-none backdrop-blur-md`}>
+      {/* Dynamic line colored matching the primary theme choice at the top (mobile only; desktop uses sidebar top accent) */}
+      <div className="h-[3px] w-full shrink-0 md:hidden" style={{ backgroundColor: systemSettings?.themeColor || '#0284c7' }} />
       
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-12 md:h-13 gap-2">
-          {/* Logo / Brand */}
-          <div className="flex items-center space-x-2 sm:space-x-2.5 min-w-0">
+      <div className="max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-12 md:h-14 gap-2">
+          {/* Mobile Logo / Brand (Independent Mobile Layout) */}
+          <div className="flex md:hidden items-center space-x-2 min-w-0">
             {systemSettings?.logoPreset === 'custom' && systemSettings?.logoUrl ? (
               <div className="shrink-0 flex items-center justify-center transition-all duration-300">
                 <img 
                   src={systemSettings.logoUrl} 
-                  className="h-8 sm:h-10 w-auto max-w-[90px] sm:max-w-[120px] object-contain rounded" 
+                  className="h-8 w-auto max-w-[90px] object-contain rounded" 
                   referrerPolicy="no-referrer" 
                   alt="Logo" 
                 />
@@ -155,7 +157,7 @@ export default function Header({
             ) : (
               <div 
                 className="p-1.5 rounded text-white shadow-sm shrink-0 flex items-center justify-center transition-all duration-300"
-                style={{ backgroundColor: systemSettings?.themeColor || '#4f46e5' }}
+                style={{ backgroundColor: systemSettings?.themeColor || '#0284c7' }}
               >
                 {systemSettings?.logoPreset === 'shield' ? (
                   <ShieldCheck className="w-4 h-4" />
@@ -169,28 +171,46 @@ export default function Header({
               </div>
             )}
             <div className="min-w-0">
-              <h1 className={`text-xs sm:text-sm font-bold tracking-tight flex items-center gap-1.5 leading-none ${titleClass}`}>
-                <span className="truncate max-w-[165px] sm:max-w-none">
+              <h1 className={`text-xs font-bold tracking-tight flex items-center gap-1.5 leading-none ${titleClass}`}>
+                <span className="truncate max-w-[165px]">
                   {systemSettings?.systemTitle || 'Giao Ban Khoa Cận Lâm Sàng'}
                 </span>
-                <span className={`hidden sm:inline-block shrink-0 text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider scale-95 ${badgeClass}`}>
-                  Chính Quy
-                </span>
               </h1>
-              <p className={`text-[10px] hidden sm:block mt-0.5 leading-none truncate ${subtitleClass}`}>
-                {systemSettings?.systemSubtitle ? (systemSettings.systemSubtitle.length > 80 ? systemSettings.systemSubtitle.substring(0, 80) + '...' : systemSettings.systemSubtitle) : 'Hệ thống báo cáo & tự động hóa biên bản y khoa bằng AI'}
-              </p>
             </div>
           </div>
 
+          {/* Desktop Enterprise Breadcrumb & Context Trail */}
+          <div className="hidden md:flex items-center gap-2 min-w-0">
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs min-w-0">
+              <span className={`font-semibold truncate ${subtitleClass}`}>
+                {systemSettings?.systemTitle || 'Giao Ban Khoa Cận Lâm Sàng'}
+              </span>
+              {breadcrumb && (
+                <>
+                  <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${subtitleClass} opacity-60`} />
+                  <span className={`font-medium truncate ${subtitleClass}`}>
+                    {breadcrumb.group}
+                  </span>
+                  <ChevronRight className={`w-3.5 h-3.5 shrink-0 ${subtitleClass} opacity-60`} />
+                  <span className={`font-bold truncate ${titleClass}`}>
+                    {breadcrumb.page}
+                  </span>
+                </>
+              )}
+            </nav>
+            <span className={`hidden lg:inline-block shrink-0 text-[10px] px-2 py-0.5 rounded-md font-bold uppercase tracking-wider ${badgeClass}`}>
+              HMS Chính Quy
+            </span>
+          </div>
+
           {/* Controls */}
-          <div className="flex items-center space-x-1.5 sm:space-x-3 shrink-0">
+          <div className="flex items-center space-x-1.5 sm:space-x-2.5 shrink-0">
             {/* Google Connection Status Indicator */}
             <div 
-              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center border cursor-help select-none transition-all duration-300 relative shrink-0 ${
+              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center border cursor-help select-none transition-all duration-200 relative shrink-0 ${
                 isGoogleConnected 
-                  ? 'bg-emerald-100 border-emerald-300 dark:bg-emerald-950/60 dark:border-emerald-800 shadow-xs'
-                  : 'bg-slate-100 border-slate-300 dark:bg-slate-900/60 dark:border-slate-800'
+                  ? 'bg-emerald-50 border-emerald-200 dark:bg-emerald-950/60 dark:border-emerald-800'
+                  : 'bg-slate-100 border-slate-200 dark:bg-slate-900/60 dark:border-slate-800'
               }`}
               title={isGoogleConnected ? "Google: Đã kết nối để đồng bộ Google Sheets" : "Google: Chưa kết nối"}
             >
@@ -203,7 +223,7 @@ export default function Header({
                 </svg>
               </div>
               <span className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-white dark:border-slate-900 ${
-                isGoogleConnected ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                isGoogleConnected ? 'bg-emerald-500' : 'bg-slate-400'
               }`} />
             </div>
 

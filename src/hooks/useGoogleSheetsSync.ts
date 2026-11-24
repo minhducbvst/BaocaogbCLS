@@ -55,6 +55,7 @@ export function useGoogleSheetsSync(
   const hasApiKey = !!systemSettings?.googleApiKey?.trim();
   const hasAppsScriptWebhook = !!systemSettings?.googleAppsScriptUrl?.trim();
   const isGoogleConnected = !!googleAccessToken || hasAutoRefresh || hasApiKey || hasAppsScriptWebhook;
+  const canPushToSheets = !!(googleAccessToken?.trim() || systemSettings?.googleAccessToken?.trim() || hasAutoRefresh || hasAppsScriptWebhook);
 
   const handleOAuthConnect = (clientId?: any) => {
     const passedClientId = typeof clientId === 'string' ? clientId : '';
@@ -76,7 +77,7 @@ export function useGoogleSheetsSync(
 
   const handleSyncToSheets = (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => {
     const freshToken = localStorage.getItem('google_access_token') || '';
-    const freshUrl = localStorage.getItem('google_spreadsheet_url') || '';
+    const freshUrl = localStorage.getItem('google_spreadsheet_url') || systemSettings?.googleSpreadsheetUrl || '';
     
     setGoogleAccessToken(freshToken);
     setGoogleSpreadsheetUrl(freshUrl);
@@ -96,18 +97,23 @@ export function useGoogleSheetsSync(
     setConfirmSheetSync({ timeRange, overwrite });
   };
 
-  const proceedSyncToSheets = async (timeRange: 'day' | 'week' | 'month' | 'year', overwrite: boolean) => {
+  const proceedSyncToSheets = async (
+    timeRange: 'day' | 'week' | 'month' | 'year',
+    overwrite: boolean,
+    dateOverride?: string
+  ): Promise<boolean> => {
+    const targetDate = dateOverride || syncSelectedDate || activeDate;
     setIsSyncingSheets(true);
     setSheetsSyncMessage(null);
     setSyncProgress('Đang gửi yêu cầu đồng bộ...');
     setSyncPercent(5);
     setSyncJobStatus('queued');
 
-    const freshToken = localStorage.getItem('google_access_token') || googleAccessToken;
-    const freshUrl = localStorage.getItem('google_spreadsheet_url') || googleSpreadsheetUrl;
+    const freshToken = localStorage.getItem('google_access_token') || googleAccessToken || systemSettings?.googleAccessToken || '';
+    const freshUrl = localStorage.getItem('google_spreadsheet_url') || googleSpreadsheetUrl || systemSettings?.googleSpreadsheetUrl || '';
 
     try {
-      const d = new Date(syncSelectedDate);
+      const d = new Date(targetDate);
       const month = d.getMonth() + 1; // 1-12
       const year = d.getFullYear();
 
@@ -125,8 +131,8 @@ export function useGoogleSheetsSync(
           syncAllMonth: timeRange === 'month',
           syncType: timeRange,
           overwrite,
-          date: syncSelectedDate,
-          activeUser: currentUser?.name
+          date: targetDate,
+          activeUser: currentUser?.name || currentUser?.departmentName
         })
       });
 
@@ -161,14 +167,14 @@ export function useGoogleSheetsSync(
                   overwrite: jobData.overwrite !== undefined ? jobData.overwrite : overwrite,
                   details: jobData.details
                 });
-                break;
+                return true;
               } else if (jobData.status === 'failed') {
                 isDone = true;
                 setSheetsSyncMessage({
                   type: 'error',
                   text: jobData.error || 'Lỗi đồng bộ Google Sheets.'
                 });
-                break;
+                return false;
               }
             }
           } catch (pollErr) {
@@ -182,7 +188,9 @@ export function useGoogleSheetsSync(
             type: 'error',
             text: 'Tiến trình đồng bộ chạy ngầm quá thời gian phản hồi cho phép.'
           });
+          return false;
         }
+        return false;
       } else if (response.ok) {
         setSyncJobStatus('completed');
         setSyncPercent(100);
@@ -194,6 +202,7 @@ export function useGoogleSheetsSync(
           overwrite: data.overwrite !== undefined ? data.overwrite : overwrite,
           details: data.details
         });
+        return true;
       } else {
         setSyncJobStatus('failed');
         if (response.status === 401 || data.reauthRequired || (data.error && (data.error.includes("401") || data.error.includes("UNAUTHENTICATED") || data.error.includes("credentials")))) {
@@ -207,6 +216,7 @@ export function useGoogleSheetsSync(
             text: data.error || 'Lỗi đồng bộ Google Sheets.'
           });
         }
+        return false;
       }
     } catch (err: any) {
       setSyncJobStatus('failed');
@@ -214,6 +224,7 @@ export function useGoogleSheetsSync(
         type: 'error',
         text: 'Lỗi kết nối mạng: Không thể liên lạc được với máy chủ.'
       });
+      return false;
     } finally {
       setIsSyncingSheets(false);
     }
@@ -331,6 +342,7 @@ export function useGoogleSheetsSync(
     confirmSheetPull,
     setConfirmSheetPull,
     isGoogleConnected,
+    canPushToSheets,
     hasAutoRefresh,
     hasApiKey,
     hasAppsScriptWebhook,
