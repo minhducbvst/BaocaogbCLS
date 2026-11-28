@@ -4455,6 +4455,39 @@ function buildHelpInlineKeyboard() {
   };
 }
 
+function findNearestPreviousReportWithData(targetDateStr: string): any | null {
+  const target = String(targetDateStr || "").trim();
+  if (!target) return null;
+  let best: any | null = null;
+  for (const rep of reports) {
+    const d = String(rep?.date || "").trim();
+    if (!d || d >= target) continue;
+    if (!reportHasNonZeroData(rep)) continue;
+    if (!best || d > String(best.date || "").trim()) {
+      best = rep;
+    }
+  }
+  return best;
+}
+
+function formatTelegramPercentValue(pct: number): string {
+  const abs = Math.abs(pct);
+  const rounded = Number(abs.toFixed(1));
+  return Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1);
+}
+
+function formatTelegramSignedPercent(currentVal: number, prevVal: number): string {
+  const diff = currentVal - prevVal;
+  if (prevVal <= 0) {
+    if (currentVal > 0) return `+${currentVal} ca (trước: 0)`;
+    return "0%";
+  }
+  if (diff === 0) return "0%";
+  const pct = (diff / prevVal) * 100;
+  const sign = diff > 0 ? "+" : "-";
+  return `${sign}${formatTelegramPercentValue(pct)}%`;
+}
+
 function formatTelegramReportMessage(
   report: any,
   dateStr: string,
@@ -4462,6 +4495,7 @@ function formatTelegramReportMessage(
     titleOverride?: string;
     footerOverride?: string;
     requestedBy?: string;
+    previousReport?: any | null;
   }
 ): string {
   const formattedDate = formatDateDDMMYYYY(dateStr);
@@ -4552,14 +4586,48 @@ function formatTelegramReportMessage(
     }
   });
 
-  if (totalBhAll + totalNdAll === 0) {
+  const totalAll = totalBhAll + totalNdAll;
+  if (totalAll === 0) {
     message += `<i>Chưa phát sinh ca thực hiện nào cho ngày ${escapeTelegramHtml(formattedDate)}.</i>\n\n`;
   }
 
   message += `━━━━━━━━━━━━━━━━━━━━━━\n`;
-  message += `📈 <b>TỔNG CỘNG TOÀN KHOA:</b> <b>${totalBhAll + totalNdAll}</b> ca thực hiện\n`;
+  message += `📈 <b>TỔNG CỘNG TOÀN KHOA:</b> <b>${totalAll}</b> ca thực hiện\n`;
   message += `  - Bảo hiểm Y tế (BH): <b>${totalBhAll}</b> ca\n`;
-  message += `  - Ngoài định mức / Dịch vụ (ND): <b>${totalNdAll}</b> ca\n\n`;
+  message += `  - Ngoài định mức / Dịch vụ (ND): <b>${totalNdAll}</b> ca\n`;
+
+  if (totalAll > 0) {
+    const prevReport =
+      options?.previousReport !== undefined
+        ? options.previousReport
+        : findNearestPreviousReportWithData(dateStr);
+
+    if (prevReport) {
+      const prevTotals = getReportTotals(prevReport);
+      const prevDateFmt = formatDateDDMMYYYY(prevReport.date);
+      if (prevTotals.total > 0) {
+        const diff = totalAll - prevTotals.total;
+        const pct = (diff / prevTotals.total) * 100;
+        const pctStr = formatTelegramPercentValue(pct);
+        const bhDelta = formatTelegramSignedPercent(totalBhAll, prevTotals.bh);
+        const ndDelta = formatTelegramSignedPercent(totalNdAll, prevTotals.nd);
+
+        let trendSummary = `➖ <b>Không đổi 0%</b> (0 ca)`;
+        if (diff > 0) {
+          trendSummary = `🔺 <b>Tăng ${pctStr}%</b> (+${diff} ca)`;
+        } else if (diff < 0) {
+          trendSummary = `🔻 <b>Giảm ${pctStr}%</b> (${diff} ca)`;
+        }
+
+        message += `  - So với ngày có số liệu gần nhất (${escapeTelegramHtml(prevDateFmt)} — ${prevTotals.total} ca): ${trendSummary}\n`;
+        message += `    <i>(BH: ${escapeTelegramHtml(bhDelta)} • ND: ${escapeTelegramHtml(ndDelta)})</i>\n`;
+      }
+    } else {
+      message += `  - So với ngày gần nhất: <i>Chưa có dữ liệu ngày trước đó để so sánh</i>\n`;
+    }
+  }
+
+  message += `\n`;
   const defaultFooter = options?.footerOverride || "💡 Có thể nhấn nút bên dưới hoặc nhắn /baocao, /dongbo để tra cứu nhanh.";
   message += `🔔 <i>${escapeTelegramHtml(defaultFooter)}</i>`;
 
