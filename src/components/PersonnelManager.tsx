@@ -751,6 +751,8 @@ function jsonResponse(obj) {
   const [isTestingAutoSync, setIsTestingAutoSync] = useState(false);
   const [isTestingTelegramBot, setIsTestingTelegramBot] = useState(false);
   const [isResendingTelegram, setIsResendingTelegram] = useState(false);
+  const [copiedCronUrl, setCopiedCronUrl] = useState(false);
+  const [copiedHealthUrl, setCopiedHealthUrl] = useState(false);
   const [testAutoSyncMessage, setTestAutoSyncMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [testSyncDate, setTestSyncDate] = useState(() => {
     const d = new Date();
@@ -4374,13 +4376,17 @@ function jsonResponse(obj) {
                 <div>
                   <h3 className="font-extrabold text-slate-850 dark:text-white text-xs md:text-sm tracking-tight flex flex-wrap items-center gap-2">
                     Tự động đồng bộ & Báo cáo Telegram 🤖
-                    {systemSettings?.autoSyncEnabled ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600 bg-emerald-50 dark:bg-emerald-950 dark:text-emerald-400 px-2 py-0.5 rounded-full font-black font-sans animate-pulse">
-                        ● Đang chạy tự động
+                    {systemSettings?.autoSyncMode !== 'internal' ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800 px-2 py-0.5 rounded-full font-black font-sans">
+                        ● Chỉ dùng Cronjob ({systemSettings?.autoSyncTime || '07:35'})
+                      </span>
+                    ) : systemSettings?.autoSyncEnabled ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] text-indigo-700 bg-indigo-50 border border-indigo-200 dark:bg-indigo-950 dark:text-indigo-300 px-2 py-0.5 rounded-full font-black font-sans animate-pulse">
+                        ● Hẹn giờ nội bộ ({systemSettings?.autoSyncTime || '07:35'})
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 bg-slate-100 dark:bg-slate-800 dark:text-slate-400 px-2 py-0.5 rounded-full font-bold">
-                        ○ Chưa bật tự động
+                        ○ Chưa bật nội bộ
                       </span>
                     )}
                     {systemSettings?.telegramInteractiveEnabled !== false && systemSettings?.telegramBotToken ? (
@@ -4394,7 +4400,7 @@ function jsonResponse(obj) {
                     )}
                   </h3>
                   <p className="text-[10px] text-slate-450 dark:text-slate-500 font-semibold uppercase tracking-wider">
-                    Tự động đồng bộ Google Sheets, báo cáo Telegram & tiếp nhận yêu cầu gửi lại số liệu từ Telegram
+                    Đồng bộ Google Sheets qua Cronjob ngoài, gửi báo cáo Telegram & phản hồi yêu cầu 2 chiều
                   </p>
                 </div>
               </div>
@@ -4405,24 +4411,125 @@ function jsonResponse(obj) {
               
               {/* Left Column: Schedule & Key */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between p-3 bg-white dark:bg-slate-950 border border-slate-205 dark:border-slate-850 rounded-xl">
-                  <div>
-                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block">Bật tự động hàng ngày:</label>
-                    <p className="text-[10px] text-slate-400 font-medium">Đồng bộ số liệu ngày hôm trước</p>
+                <div className="p-3 bg-white dark:bg-slate-950 border border-slate-205 dark:border-slate-850 rounded-xl space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <label className="text-[10px] font-black text-slate-600 dark:text-slate-300 uppercase tracking-widest block">
+                        Phương thức chạy tự động:
+                      </label>
+                      <p className="text-[10px] text-slate-400 font-medium">
+                        Ưu tiên chỉ dùng 1 Cronjob để tránh gửi trùng khi server khởi động lại
+                      </p>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateSettings?.({ autoSyncEnabled: !systemSettings?.autoSyncEnabled })}
-                    className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
-                      systemSettings?.autoSyncEnabled ? 'bg-indigo-600' : 'bg-slate-200 dark:bg-slate-800'
-                    }`}
-                  >
-                    <span
-                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
-                        systemSettings?.autoSyncEnabled ? 'translate-x-5' : 'translate-x-0'
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings?.({ autoSyncMode: 'cronjob', autoSyncEnabled: false })}
+                      className={`px-2.5 py-2 rounded-lg text-[11px] font-extrabold border text-left transition cursor-pointer ${
+                        systemSettings?.autoSyncMode !== 'internal'
+                          ? 'bg-emerald-50 border-emerald-400 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-700 dark:text-emerald-300 shadow-2xs'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-400'
                       }`}
-                    />
-                  </button>
+                    >
+                      <div className="flex items-center justify-between">
+                        <span>Chỉ dùng Cronjob</span>
+                        {systemSettings?.autoSyncMode !== 'internal' && <Check className="w-3.5 h-3.5 text-emerald-600" />}
+                      </div>
+                      <span className="block text-[9.5px] font-medium opacity-80 mt-0.5">Khuyên dùng • Tắt lịch nội bộ</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings?.({ autoSyncMode: 'internal', autoSyncEnabled: true })}
+                      className={`px-2.5 py-2 rounded-lg text-[11px] font-extrabold border text-left transition cursor-pointer ${
+                        systemSettings?.autoSyncMode === 'internal'
+                          ? 'bg-indigo-50 border-indigo-400 text-indigo-800 dark:bg-indigo-950/40 dark:border-indigo-700 dark:text-indigo-300 shadow-2xs'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span>Lịch nội bộ Server</span>
+                        {systemSettings?.autoSyncMode === 'internal' && <Check className="w-3.5 h-3.5 text-indigo-600" />}
+                      </div>
+                      <span className="block text-[9.5px] font-medium opacity-80 mt-0.5">Chỉ dùng nếu server bật 24/7</span>
+                    </button>
+                  </div>
+
+                  {systemSettings?.autoSyncMode === 'internal' && (
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">Bật bộ đếm nội bộ hàng ngày:</span>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSettings?.({ autoSyncEnabled: !systemSettings?.autoSyncEnabled })}
+                        className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
+                          systemSettings?.autoSyncEnabled ? 'bg-indigo-600' : 'bg-slate-200 dark:bg-slate-800'
+                        }`}
+                      >
+                        <span
+                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                            systemSettings?.autoSyncEnabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Cronjob URL & Keep-Alive Anti-429 Setup */}
+                <div className="p-3 bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-800/50 rounded-xl space-y-2.5">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black text-emerald-800 dark:text-emerald-300 uppercase tracking-wider flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5" />
+                        1. Link Cronjob đồng bộ 1 lần/ngày ({systemSettings?.autoSyncTime || '07:35'})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cronUrl = `${window.location.origin}/api/sheets/auto-sync-cron`;
+                          navigator.clipboard?.writeText(cronUrl);
+                          setCopiedCronUrl(true);
+                          setTimeout(() => setCopiedCronUrl(false), 2000);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer transition"
+                      >
+                        {copiedCronUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {copiedCronUrl ? 'Đã chép' : 'Copy URL'}
+                      </button>
+                    </div>
+                    <code className="block w-full text-[10.5px] font-mono bg-white dark:bg-slate-950 border border-emerald-200 dark:border-emerald-800 rounded-lg px-2.5 py-1.5 text-slate-700 dark:text-slate-200 break-all select-all">
+                      {typeof window !== 'undefined' ? `${window.location.origin}/api/sheets/auto-sync-cron` : '/api/sheets/auto-sync-cron'}
+                    </code>
+                  </div>
+
+                  <div className="space-y-1.5 pt-2 border-t border-emerald-200/70 dark:border-emerald-800/50">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black text-sky-800 dark:text-sky-300 uppercase tracking-wider flex items-center gap-1.5">
+                        <Activity className="w-3.5 h-3.5" />
+                        2. Link giữ Render không ngủ đông (Chống 429)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const healthUrl = `${window.location.origin}/api/health`;
+                          navigator.clipboard?.writeText(healthUrl);
+                          setCopiedHealthUrl(true);
+                          setTimeout(() => setCopiedHealthUrl(false), 2000);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-700 text-[10px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-100 cursor-pointer transition"
+                      >
+                        {copiedHealthUrl ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {copiedHealthUrl ? 'Đã chép' : 'Copy Ping'}
+                      </button>
+                    </div>
+                    <code className="block w-full text-[10.5px] font-mono bg-white dark:bg-slate-950 border border-sky-200 dark:border-sky-800 rounded-lg px-2.5 py-1.5 text-slate-700 dark:text-slate-200 break-all select-all">
+                      {typeof window !== 'undefined' ? `${window.location.origin}/api/health` : '/api/health'}
+                    </code>
+                  </div>
+
+                  <p className="text-[9.5px] text-slate-600 dark:text-slate-400 leading-relaxed font-medium">
+                    Đặt giữ thức Render vào link <b>/api/health</b> với chu kỳ <b>13–14 phút/lần</b> (nên dùng <b>UptimeRobot</b> hoặc chạy phút lẻ trên <b>cron-job.org</b>, không đặt 1–5 phút để tránh lỗi <b>429 Too Many Requests</b>).
+                  </p>
                 </div>
 
                 <div className="flex items-center justify-between p-3 bg-white dark:bg-slate-950 border border-slate-205 dark:border-slate-850 rounded-xl">
@@ -4449,10 +4556,36 @@ function jsonResponse(obj) {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block">Giờ chạy tự động:</label>
+                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block">
+                    Khung giờ gửi báo cáo hợp lý (khớp lịch Cronjob):
+                  </label>
+                  <div className="flex flex-wrap gap-1.5 mb-1.5">
+                    {[
+                      { time: '07:35', label: '07:35 • Trước giao ban' },
+                      { time: '08:05', label: '08:05 • Đầu giờ sáng' },
+                      { time: '12:05', label: '12:05 • Trưa (lệch :00)' },
+                      { time: '17:05', label: '17:05 • Cuối chiều' },
+                    ].map((preset) => {
+                      const active = (systemSettings?.autoSyncTime || '07:35') === preset.time;
+                      return (
+                        <button
+                          key={preset.time}
+                          type="button"
+                          onClick={() => onUpdateSettings?.({ autoSyncTime: preset.time })}
+                          className={`px-2 py-1 rounded-md text-[10px] font-bold border transition cursor-pointer ${
+                            active
+                              ? 'bg-sky-600 text-white border-sky-600 shadow-2xs'
+                              : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-250 dark:border-slate-800 hover:bg-slate-100'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <input
                     type="time"
-                    value={systemSettings?.autoSyncTime || '12:00'}
+                    value={systemSettings?.autoSyncTime || '07:35'}
                     onChange={(e) => onUpdateSettings?.({ autoSyncTime: e.target.value })}
                     className="w-full text-xs font-mono border border-slate-250 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-950 text-slate-850 dark:text-slate-200 p-2 focus:outline-hidden focus:ring-1 focus:ring-indigo-505"
                   />

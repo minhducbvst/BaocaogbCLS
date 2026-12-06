@@ -93,7 +93,8 @@ export default function App() {
     systemTitle: "Giao Ban Khoa Cận Lâm Sàng",
     systemSubtitle: "Hệ thống báo cáo số liệu & Tự động hóa biên bản giao ban bằng AI",
     autoSyncEnabled: false,
-    autoSyncTime: "12:00",
+    autoSyncMode: "cronjob",
+    autoSyncTime: "07:35",
     googleSpreadsheetUrl: "https://docs.google.com/spreadsheets/d/1n7yQQmninnDTVNtIZqCzUEiAI1jRHSj4VTr7pVs3KMM/edit?usp=sharing",
     googleSpreadsheetUrlsByYear: {},
     googleAccessToken: "",
@@ -158,15 +159,23 @@ export default function App() {
   const [knownIds, setKnownIds] = useState<Set<string>>(new Set());
   const [isSimulating, setIsSimulating] = useState(false);
 
+  const isFetchingAllDataRef = useRef(false);
+  const rateLimitedUntilRef = useRef(0);
+
   // Load all initial mock databases from the server
   const fetchAllData = async (targetDate?: string) => {
+    if (isFetchingAllDataRef.current) return;
+    if (Date.now() < rateLimitedUntilRef.current) return;
+
+    isFetchingAllDataRef.current = true;
     setIsSyncing(true);
     try {
       const dateToFetch = targetDate || activeDate;
       const res = await fetch(`/api/all-data?activeDate=${encodeURIComponent(dateToFetch || '')}`);
       if (!res.ok) {
         if (res.status === 429) {
-          console.warn("Rate limit (429) hit for /api/all-data. Falling back to cached state.");
+          rateLimitedUntilRef.current = Date.now() + 60_000;
+          console.warn("Rate limit (429) hit for /api/all-data. Backing off for 60s.");
           return;
         }
         throw new Error(`Fetch failed: Status ${res.status}`);
@@ -323,17 +332,31 @@ export default function App() {
       console.error('Error fetching data:', err);
       setErrorBanner('Hệ thống dịch vụ đang tải hoặc mất kết nối mạng. Đang tự động kết nối lại...');
     } finally {
+      isFetchingAllDataRef.current = false;
       setIsSyncing(false);
     }
   };
 
   useEffect(() => {
     fetchAllData(activeDate);
-    // Poll updates every 10 seconds to simulate real-time synchronization
+    // Poll updates every 30 seconds only when tab is visible to avoid 429 rate limits on Render
     const interval = setInterval(() => {
-      fetchAllData(activeDate);
-    }, 10000);
-    return () => clearInterval(interval);
+      if (typeof document === 'undefined' || !document.hidden) {
+        fetchAllData(activeDate);
+      }
+    }, 30000);
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        fetchAllData(activeDate);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [activeDate]);
 
   // Centralized Google OAuth parsing & Restore OAuth tab/subtab location across page reloads

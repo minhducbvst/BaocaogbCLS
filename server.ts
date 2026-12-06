@@ -557,7 +557,8 @@ let systemSettings = {
   systemTitle: "Giao Ban Khoa Cận Lâm Sàng",
   systemSubtitle: "Hệ thống báo cáo số liệu & Tự động hóa biên bản giao ban bằng AI",
   autoSyncEnabled: false,
-  autoSyncTime: "12:00",
+  autoSyncMode: "cronjob" as "cronjob" | "internal",
+  autoSyncTime: "07:35",
   googleSpreadsheetUrl: "https://docs.google.com/spreadsheets/d/1n7yQQmninnDTVNtIZqCzUEiAI1jRHSj4VTr7pVs3KMM/edit?usp=sharing",
   googleSpreadsheetUrlsByYear: {} as Record<string, string>,
   googleAccessToken: "",
@@ -4933,7 +4934,7 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
             ...existingReport,
             items: mergedItems,
             status: "approved",
-            approvedBy: "Hệ thống (Đồng bộ Tự động 12h - Trộn an toàn)",
+            approvedBy: "Hệ thống (Đồng bộ Tự động - Trộn an toàn)",
             submittedAt: new Date().toISOString()
           };
           saveDocument("reports", targetDateStr, reports[existingIdx]);
@@ -5001,7 +5002,7 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
           ...reports[existingIdx],
           items: parsedItems,
           status: "approved",
-          approvedBy: "Hệ thống (Đồng bộ Tự động 12h)",
+          approvedBy: "Hệ thống (Đồng bộ Tự động)",
           submittedAt: new Date().toISOString()
         };
         finalReport = reports[existingIdx];
@@ -5038,9 +5039,9 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
       finalReport = {
         date: targetDateStr,
         status: "approved",
-        submittedBy: "Hệ thống (Đồng bộ Tự động 12h)",
+        submittedBy: "Hệ thống (Đồng bộ Tự động)",
         submittedAt: new Date().toISOString(),
-        approvedBy: "Hệ thống (Đồng bộ Tự động 12h)",
+        approvedBy: "Hệ thống (Đồng bộ Tự động)",
         items: parsedItems
       };
       reports.push(finalReport);
@@ -5080,8 +5081,13 @@ async function runAutomatedSyncAndReport(customDateStr?: string, customReferer?:
 
     if (botToken && chatId) {
       console.log(`[Auto-Sync] Đang gửi báo cáo Telegram ngày ${targetDateStr}...`);
+      const syncMode = settings.autoSyncMode === "internal" ? "internal" : "cronjob";
+      const syncTimeLabel = settings.autoSyncTime || "07:35";
       const tgMsg = formatTelegramReportMessage(finalReport, targetDateStr, {
-        footerOverride: `Hệ thống báo cáo tự động lúc ${settings.autoSyncTime || "12:00"} hàng ngày • Có thể yêu cầu gửi lại bằng lệnh /baocao`
+        footerOverride:
+          syncMode === "cronjob"
+            ? `Báo cáo tự động qua Cronjob (khung ${syncTimeLabel} hàng ngày) • Nhắn /baocao để xem lại`
+            : `Hệ thống báo cáo tự động lúc ${syncTimeLabel} hàng ngày • Có thể yêu cầu gửi lại bằng lệnh /baocao`
       });
       await sendTelegramMessage(botToken, chatId, tgMsg, {
         replyMarkup: buildReportInlineKeyboard(targetDateStr)
@@ -5135,10 +5141,36 @@ app.post("/api/sheets/auto-sync-test", async (req, res) => {
   res.status(200).json(result);
 });
 
+// Ultra-lightweight health/keep-alive endpoints for Render & uptime monitors (GET + HEAD, zero DB/Google API calls)
+const handleLightweightHealth = (_req: any, res: any) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.status(200).json({
+    ok: true,
+    status: "up",
+    timestamp: new Date().toISOString()
+  });
+};
+app.get("/api/health", handleLightweightHealth);
+app.head("/api/health", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.status(200).end();
+});
+app.get("/api/ping", handleLightweightHealth);
+app.head("/api/ping", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.status(200).end();
+});
+
+let activeCronSyncPromise: Promise<any> | null = null;
+let lastCronSuccessKey = "";
+let lastCronSuccessAt = 0;
+
 // GET Endpoint to trigger Auto-Sync via external cron services (like cron-job.org)
 app.get("/api/sheets/auto-sync-cron", async (req, res) => {
-  const { date, overwrite } = req.query;
+  const { date, overwrite, async: asyncFlag } = req.query;
   const forceOverwrite = String(overwrite) === "true";
+  const runAsync = String(asyncFlag) === "true" || String(asyncFlag) === "1";
+
   let referer = (req.headers.referer || req.headers.origin) as string | undefined;
   if (!referer) {
     const host = req.get("host");
@@ -5147,7 +5179,45 @@ app.get("/api/sheets/auto-sync-cron", async (req, res) => {
       referer = `${protocol}://${host}/`;
     }
   }
-  const result = await runAutomatedSyncAndReport(date as string | undefined, referer, forceOverwrite);
+
+  const dedupKey = `${date || "yesterday"}:${forceOverwrite}`;
+  const now = Date.now();
+  // Prevent accidental duplicate Telegram reports if cron-job.org retries within 90 seconds
+  if (!date && !forceOverwrite && lastCronSuccessKey === dedupKey && now - lastCronSuccessAt < 90_000) {
+    return res.status(200).json({
+      success: true,
+      deduplicated: true,
+      message: "Yêu cầu Cronjob vừa được thực thi thành công trước đó."
+    });
+  }
+
+  const executeCron = async () => {
+    if (!activeCronSyncPromise) {
+      activeCronSyncPromise = runAutomatedSyncAndReport(date as string | undefined, referer, forceOverwrite)
+        .then((result) => {
+          if (result?.success) {
+            lastCronSuccessKey = dedupKey;
+            lastCronSuccessAt = Date.now();
+          }
+          return result;
+        })
+        .finally(() => {
+          activeCronSyncPromise = null;
+        });
+    }
+    return activeCronSyncPromise;
+  };
+
+  if (runAsync) {
+    executeCron().catch((err) => console.error("[Cron Async] Error:", err));
+    return res.status(200).json({
+      ok: true,
+      queued: true,
+      message: "Đã tiếp nhận lệnh Cronjob và đang xử lý đồng bộ dưới nền."
+    });
+  }
+
+  const result = await executeCron();
   // Always return 200 OK so that external cron-job.org scheduler doesn't disable the cron job due to temporary API failures or configuration issues
   res.status(200).json(result);
 });
@@ -5371,7 +5441,13 @@ async function sendTelegramStatusSummary(botToken: string, targetChatId: string 
     const { total } = getReportTotals(latestWithData);
     text += `• <b>Gần nhất có số liệu:</b> ${escapeTelegramHtml(formatDateDDMMYYYY(latestWithData.date))} (<b>${total}</b> ca)\n`;
   }
-  text += `\n⚙️ <b>Tự động đồng bộ:</b> ${settings.autoSyncEnabled ? `BẬT (${escapeTelegramHtml(settings.autoSyncTime || "12:00")} hàng ngày)` : "TẮT"}`;
+  const syncStatusDesc =
+    settings.autoSyncMode !== "internal"
+      ? `Chỉ dùng Cronjob (${escapeTelegramHtml(settings.autoSyncTime || "07:35")} hàng ngày)`
+      : settings.autoSyncEnabled
+      ? `BẬT nội bộ (${escapeTelegramHtml(settings.autoSyncTime || "07:35")} hàng ngày)`
+      : "TẮT";
+  text += `\n⚙️ <b>Tự động đồng bộ:</b> ${syncStatusDesc}`;
 
   await sendTelegramMessage(botToken, targetChatId, text, {
     replyToMessageId,
@@ -5843,6 +5919,18 @@ async function startTelegramPollingLoop() {
             await new Promise((r) => setTimeout(r, 10000));
             continue;
           }
+          if (res.status === 429) {
+            let retrySeconds = 30;
+            try {
+              const parsedErr = JSON.parse(errBody);
+              if (Number(parsedErr?.parameters?.retry_after) > 0) {
+                retrySeconds = Number(parsedErr.parameters.retry_after);
+              }
+            } catch {}
+            console.warn(`[Telegram] 429 Too Many Requests, tạm nghỉ ${retrySeconds}s...`);
+            await new Promise((r) => setTimeout(r, retrySeconds * 1000));
+            continue;
+          }
           console.warn(`[Telegram] getUpdates HTTP ${res.status}: ${errBody.slice(0, 150)}`);
           await new Promise((r) => setTimeout(r, 5000));
           continue;
@@ -5998,11 +6086,11 @@ app.post("/api/telegram/resend", async (req, res) => {
   }
 });
 
-// Periodic check for 12:00 Vietnam time daily
+// Periodic internal check (disabled when autoSyncMode === 'cronjob')
 setInterval(async () => {
   try {
     const settings = systemSettings as any;
-    if (!settings.autoSyncEnabled) {
+    if (settings.autoSyncMode !== "internal" || !settings.autoSyncEnabled) {
       return;
     }
 
@@ -6010,11 +6098,11 @@ setInterval(async () => {
     const hour = vnTime.getHours();
     const minute = vnTime.getMinutes();
     
-    // Parse target hour and target minute (default to 12:00)
-    const targetTime = settings.autoSyncTime || "12:00";
+    // Parse target hour and target minute (default to 07:35)
+    const targetTime = settings.autoSyncTime || "07:35";
     const [targetHourStr, targetMinStr] = targetTime.split(":");
-    const targetHour = parseInt(targetHourStr, 10) || 12;
-    const targetMin = parseInt(targetMinStr, 10) || 0;
+    const targetHour = parseInt(targetHourStr, 10) || 7;
+    const targetMin = parseInt(targetMinStr, 10) || 35;
 
     if (hour === targetHour && minute === targetMin) {
       const dateKey = vnTime.toDateString();
@@ -6093,6 +6181,12 @@ async function syncAllFromFirebase() {
       if (!systemSettings.googleClientId) {
         systemSettings.googleClientId = "1067215171120-g7a7fge4vbe050m3oabm896v1k6g6m2f.apps.googleusercontent.com";
       }
+      if (!systemSettings.autoSyncMode) {
+        systemSettings.autoSyncMode = "cronjob";
+      }
+      if (!systemSettings.autoSyncTime) {
+        systemSettings.autoSyncTime = "07:35";
+      }
     }
 
     console.log("Firebase data synchronization completed successfully!");
@@ -6130,40 +6224,36 @@ async function startServer() {
     console.log(`Express server running on http://localhost:${PORT}`);
 
     // STARTUP CONNECTION & SYNC TRIGGER
-    // Always check and perform automated sync and telegram notification on startup if configured
     const settings = systemSettings as any;
     if (settings) {
       const botToken = String(settings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN || "").trim();
       const chatId = String(settings.telegramChatId || process.env.TELEGRAM_CHAT_ID || "").trim();
-      
-      if (botToken && chatId) {
-        console.log("[Startup] Telegram settings found. Sending startup connection notification...");
-        const startupMsg = `🚀 <b>HỆ THỐNG GIAO BAN & BÁO CÁO Y KHOA CLINIS</b>\n\n✅ Đã kết nối & khởi động thành công!\n📅 Thời gian: ${new Date().toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}\n⚙️ Cấu hình đồng bộ tự động: ${settings.autoSyncEnabled ? "<b>BẬT</b> (Khung giờ " + (settings.autoSyncTime || "12:00") + ")" : "<b>TẮT</b>"}`;
-        
-        sendTelegramMessage(botToken, chatId, startupMsg, {
-          replyMarkup: buildHelpInlineKeyboard()
-        }).then(() => {
-          console.log("[Startup] Telegram startup connection status notification sent successfully.");
-        }).catch((err) => {
-          console.error("[Startup] Failed to send Telegram startup notification:", err?.message || err);
-        });
-      } else {
-        console.log("[Startup] Telegram is not configured in settings. Skipping startup notification.");
-      }
+      const isInternalMode = settings.autoSyncMode === "internal";
 
       if (botToken && settings.telegramInteractiveEnabled !== false) {
         refreshTelegramBotPolling();
       }
 
-      if (settings.autoSyncEnabled) {
-        console.log("[Startup] Auto-Sync is enabled. Triggering auto-sync & reporting on startup...");
+      // Only notify / sync automatically on boot when running in internal scheduler mode.
+      // In Cronjob-only mode, Render cold-starts shouldn't spam Telegram or trigger unscheduled syncs.
+      if (isInternalMode && settings.autoSyncEnabled) {
+        if (botToken && chatId) {
+          console.log("[Startup] Internal Auto-Sync mode active. Sending startup status notification...");
+          const startupMsg = `🚀 <b>HỆ THỐNG GIAO BAN & BÁO CÁO Y KHOA CLINIS</b>\n\n✅ Đã kết nối & khởi động thành công!\n📅 Thời gian: ${new Date().toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}\n⚙️ Cấu hình đồng bộ tự động: <b>BẬT</b> (Khung giờ ${settings.autoSyncTime || "07:35"})`;
+          sendTelegramMessage(botToken, chatId, startupMsg, {
+            replyMarkup: buildHelpInlineKeyboard()
+          }).catch((err) => {
+            console.error("[Startup] Failed to send Telegram startup notification:", err?.message || err);
+          });
+        }
+        console.log("[Startup] Internal Auto-Sync is enabled. Triggering auto-sync & reporting on startup...");
         runAutomatedSyncAndReport().then((result) => {
           console.log("[Startup] Auto-sync and reporting finished on startup. Result:", result);
         }).catch((err) => {
           console.error("[Startup] Auto-sync and reporting failed on startup:", err);
         });
       } else {
-        console.log("[Startup] Auto-Sync is not enabled in settings.");
+        console.log(`[Startup] Cronjob-only mode (${settings.autoSyncTime || "07:35"}). Waiting for /api/sheets/auto-sync-cron.`);
       }
     }
   });

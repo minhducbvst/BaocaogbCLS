@@ -263,6 +263,10 @@ export async function googleFetch(
   return response;
 }
 
+let activeTokenRefreshPromise: Promise<void> | null = null;
+let lastTokenRefreshFailureAt = 0;
+const TOKEN_REFRESH_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
+
 export async function autoRefreshGoogleTokenIfNeeded(
   settings: GoogleSettings,
   saveSettingsCallback?: (updatedSettings: Partial<GoogleSettings>) => Promise<void> | void
@@ -277,15 +281,25 @@ export async function autoRefreshGoogleTokenIfNeeded(
     const timeElapsed = Date.now() - refreshedAt;
     const shouldRefresh = tokenIsFalsy || timeElapsed > 50 * 60 * 1000;
 
-    if (shouldRefresh) {
+    if (!shouldRefresh) return;
+    if (Date.now() - lastTokenRefreshFailureAt < TOKEN_REFRESH_FAILURE_COOLDOWN_MS) {
+      return;
+    }
+
+    if (activeTokenRefreshPromise) {
+      return activeTokenRefreshPromise;
+    }
+
+    activeTokenRefreshPromise = (async () => {
       try {
         console.log("[Auto-Connect] Checking and refreshing Google Access Token (expired or missing)...");
         const freshToken = await getFreshAccessToken(
-          settings.googleClientId,
-          settings.googleClientSecret,
-          settings.googleRefreshToken
+          settings.googleClientId!,
+          settings.googleClientSecret!,
+          settings.googleRefreshToken!
         );
         if (freshToken) {
+          lastTokenRefreshFailureAt = 0;
           settings.googleAccessToken = freshToken;
           settings.googleTokenRefreshedAt = Date.now();
           if (saveSettingsCallback) {
@@ -297,9 +311,14 @@ export async function autoRefreshGoogleTokenIfNeeded(
           console.log("[Auto-Connect] Successfully refreshed and saved Google Access Token.");
         }
       } catch (err: any) {
-        console.error("[Auto-Connect] Failed to auto-refresh Google token:", err?.message || err);
+        lastTokenRefreshFailureAt = Date.now();
+        console.error("[Auto-Connect] Failed to auto-refresh Google token (cooling down 10m):", err?.message || err);
+      } finally {
+        activeTokenRefreshPromise = null;
       }
-    }
+    })();
+
+    return activeTokenRefreshPromise;
   }
 }
 

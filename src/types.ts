@@ -126,6 +126,7 @@ export interface SystemSettings {
   systemTitle: string;
   systemSubtitle: string;
   autoSyncEnabled?: boolean;
+  autoSyncMode?: 'cronjob' | 'internal';
   autoSyncTime?: string;
   googleSpreadsheetUrl?: string;
   googleSpreadsheetUrlsByYear?: Record<string, string>;
